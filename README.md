@@ -12,6 +12,10 @@ Reduces the tool call/output verbose. Improves padding. Improves contrast betwee
 
 [Overview](#overview) · [Compatibility](#compatibility--requirements) · [Install](#install) · [Features](#features) · [Update](#update) · [Remove](#remove) · [Development](#development)
 
+<img src="docs/screens/overview.png" alt="The same Claude Code session twice: on the left as Claude Code ships, on the right with better-claude-terminal" width="100%">
+
+<sub>One scripted session, run twice. Left: Claude Code with its default settings. Right: Claude Code with the mod, in the fullscreen view, with a session colour picked with <code>/color</code>.</sub>
+
 </div>
 
 I have always been using VS Code extension for Claude Code despite knowing that Claude Terminal outperforms the extension when looking into overall capabilities of the tool. The reason was that with or without `/focus` mode, Claude Terminal used to give me a headache and made me lose track of the work I am doing due to the high amount of verbose and lack of emphasis on what actually matters for me.
@@ -94,6 +98,7 @@ Your message, the skills and agents Claude calls, your answers to its questions,
 
 - Claude Code draws two rows with code a mod cannot change, so they keep their normal look: the line that repeats a command you ran (`❯ /reload-plugins`), and the copy of your message pinned at the top in fullscreen view.
 - Claude's replies lose the `●` dot at their start and the faint "summary" mark.
+- When Claude starts several agents in one reply, Claude Code draws them as one row ("2 background agents launched") that a mod cannot add pills to. That row names each agent itself.
 
 ### Compact results
 
@@ -108,6 +113,8 @@ Fullscreen view only (`/tui fullscreen`). Each tool call shows its command and o
 - A plugin reload closes every opened result.
 
 ### Model status
+
+<img src="docs/screens/working.png" alt="While two agents and their four subagents work: Claude Code's own agent list on the left; on the right the agent tree under the model row, and the limits band above the composer" width="100%">
 
 The row under the composer shows the model, the effort level and the prompt cache. While agents work, a tree under it shows each agent:
 

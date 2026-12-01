@@ -101,6 +101,7 @@ test('the answers show under the line that counts the tool calls', async $ => {
 test('an answered question round with its own row shows each question with its answer under it', async $ => {
   const ui = await mountRow($, 'q1', 'AskUserQuestion', {}, { output: ROUND })
   expect(await ui.keepsBeneath()).toBe(false)
+  expect(await ui.drawn()).toMatchObject({ type: 'Box', props: { marginTop: 1 } })
   expect(await textCount(ui, 'Which frames?')).toBe(1)
   expect(await textCount(ui, '→ Round, Bold')).toBe(1)
   await ui.unmount()
@@ -235,6 +236,46 @@ test('a row of another call, an unfolded row and a question round with no answer
     expect(await row.findAll({ type: 'Box' } as any)).toHaveLength(0)
     await row.unmount()
   }
+})
+
+test('a Skill call drawn as its own row stays off the live line once the engine expands the skill', async ($, on) => {
+  passThrough(on, 'tool.call', 'skill.prompt', 'turn.complete')
+  await endTurn($)
+  await $.tool.call({ tool: 'Skill', skill: 'example:fix-tests', tool_use_id: 'skill-9' } as any)
+  await (await mountRow($, 'skill-9', 'Skill', { skill: 'example:fix-tests' })).unmount()
+  await $.skill.prompt({ skill: 'example:fix-tests', text: 'x' } as any)
+  const live = await mountGroup($, [], { isActive: true })
+  expect(await textCount(live, 'example:fix-tests')).toBe(0)
+  await live.unmount()
+  await endTurn($)
+})
+
+test('a call whose own row is drawn before the call starts stays off the live line', async ($, on) => {
+  passThrough(on, 'tool.call', 'skill.prompt', 'turn.complete')
+  await endTurn($)
+  await (await mountRow($, 'skill-10', 'Skill', { skill: 'example:fix-tests' })).unmount()
+  await $.tool.call({ tool: 'Skill', skill: 'example:fix-tests', tool_use_id: 'skill-10' } as any)
+  await $.skill.prompt({ skill: 'example:fix-tests', text: 'x' } as any)
+  const live = await mountGroup($, [], { isActive: true })
+  expect(await textCount(live, 'example:fix-tests')).toBe(0)
+  await live.unmount()
+  await endTurn($)
+})
+
+test('the row that launches several agents at once takes their pills off the live line and adds none', async ($, on) => {
+  passThrough(on, 'tool.call', 'turn.complete')
+  await endTurn($)
+  await $.tool.call({ tool: 'Agent', description: 'Check the callers', subagent_type: 'general-purpose', tool_use_id: 'agent-a' } as any)
+  await $.tool.call({ tool: 'Agent', description: 'Review the runner', subagent_type: 'general-purpose', tool_use_id: 'agent-b' } as any)
+  // Claude Code draws such a launch as one row of its own, whose call carries no input.
+  const row = await mountRow($, 'agent-a', 'Agent', {})
+  expect(await textCount(row, 'Agents')).toBe(0)
+  expect(await row.keepsBeneath()).toBe(true)
+  await row.unmount()
+  const live = await mountGroup($, [], { isActive: true })
+  expect(await textCount(live, 'Agents')).toBe(0)
+  await live.unmount()
+  await endTurn($)
 })
 
 test('an older line drawn again does not take a skill called a second time off the live line', async ($, on) => {

@@ -165,8 +165,13 @@ let livePills: LivePill[] = []
 // again when its line is drawn again, so a skill called a second time stays live.
 const shownCalls = new Set<string>()
 
+// The skills whose Skill call the mod heard, until the engine expands each for the model:
+// that expansion belongs to the call already noted, so it adds no pill of its own.
+const calledSkills = new Set<string>()
+
 function noteLivePill($: EngineInterface, pill: Pill | undefined, id?: string) {
-  if (!pill) return
+  // Claude Code can draw a call's own row before the call starts: that row has shown it.
+  if (!pill || (id && shownCalls.has(id))) return
   const key = pillKey(pill)
   if (livePills.some(live => live.id === id && pillKey(live.pill) === key)) return
   livePills = [...livePills, { pill, id }]
@@ -189,9 +194,26 @@ function dropShownPills(calls: readonly Call[]): boolean {
   return livePills.length !== before
 }
 
+// Claude Code draws a reply that starts several agents at once as one row of its own
+// ("2 background agents launched", each agent on a line under it). Its ToolUse carries no
+// input, and the engine draws that row without what a hook adds to it, so the mod adds no
+// pill there: the row names each agent itself.
+function isAgentLaunchGroup(tool: string, input: unknown): boolean {
+  return AGENT_TOOLS.has(tool) && Object.keys((input ?? {}) as object).length === 0
+}
+
+// Drops the live pills of the agents heard so far, once a launch group row shows them.
+// Answers true when a pill was dropped.
+function dropLiveAgentPills(): boolean {
+  const before = livePills.length
+  livePills = livePills.filter(live => live.pill.kind !== 'agent')
+  return livePills.length !== before
+}
+
 // The end of the main turn empties the live line; called by register.tsx.
 export function clearLivePills() {
   livePills = []
+  calledSkills.clear()
 }
 
 // The live line is another component from the tool line that took its pills: draws it again
@@ -255,11 +277,12 @@ function answerRows({ Box, Text }: Ui, answers: Answer[]) {
 }
 
 // An answered question round drawn as a row of its own, in place of Claude Code's run-on
-// list: a heading, then the answers as in the tree under a tool line.
+// list: a heading, then the answers as in the tree under a tool line. The empty row above it
+// is the one Claude Code leaves above each row of its own.
 function answeredRound(ui: Ui, answers: Answer[]) {
   const { Box, Text } = ui
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" marginTop={1}>
       <Text>
         <Text color="success">{'● '}</Text>
         <Text bold>Answered Claude's questions</Text>
@@ -307,6 +330,10 @@ export const register: Register = on => {
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
     const { tool, input, tool_use_id, isExpanded } = e.props
+    if (isAgentLaunchGroup(tool, input)) {
+      if (dropLiveAgentPills()) redrawLiveLine($)
+      return next(e)
+    }
     if (dropShownPills([{ tool, input, tool_use_id }])) redrawLiveLine($)
     if (isExpanded) return next(e)
     const answers = tool === ASK_TOOL ? answersOf(e.props.output as AskResult | undefined) : []
@@ -326,15 +353,21 @@ export const register: Register = on => {
   // Hears the main conversation's Skill and Agent calls as they start, for the live line.
   on('tool.call', { tool: ['Skill', 'Agent'] }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
-    if (!e.agentId) noteLivePill($, pillOf({ tool: e.tool, input: e }), e.tool_use_id)
+    if (!e.agentId) {
+      const pill = pillOf({ tool: e.tool, input: e })
+      noteLivePill($, pill, e.tool_use_id)
+      if (pill?.kind === 'skill') calledSkills.add(pillKey(pill))
+    }
     return next(e)
   }).catch(($, e, next) => reportFailure($, e, next, 'the live pills'))
 
   // A skill is heard here when Claude Code expands its text for the model, which a Skill call
-  // made from inside a script does without a tool.call the mod hears.
+  // made from inside a script does without a tool.call the mod hears. The expansion of a call
+  // the mod heard adds nothing: its pill is noted already, and may have left the live line.
   on('skill.prompt', async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
-    noteLivePill($, { kind: 'skill', label: e.skill })
+    const pill: Pill = { kind: 'skill', label: e.skill }
+    if (!calledSkills.delete(pillKey(pill))) noteLivePill($, pill)
     return next(e)
   }).catch(($, e, next) => reportFailure($, e, next, 'the live pills'))
 

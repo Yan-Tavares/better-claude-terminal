@@ -1,2 +1,4 @@
 .claude-plugin/types/
 plans/
+demo/
+tsconfig.json
