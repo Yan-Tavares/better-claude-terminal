@@ -18,7 +18,7 @@ type KeyFile = { bindings?: Block[]; [field: string]: unknown }
 
 // Keys that must keep Claude Code's own action. A `null` line switches a key off. With Ctrl+V
 // off, nothing pastes in a terminal that passes Ctrl+V on as a key, such as the VS Code
-// terminal, and the mod's picture paste starts from that paste.
+// terminal.
 type Key = { context: string; chord: string }
 export const KEPT_ON: Key[] = [{ context: 'Chat', chord: 'ctrl+v' }]
 

@@ -1,9 +1,9 @@
 // Tests of composer-keys.tsx on a stand-in engine: the composer keys (Ctrl+A, Backspace or Delete, Ctrl+U),
-// the hidden cut button in the footer, and the paste of a picture.
+// the hidden cut button in the footer, and the Alt+V toast for a picture on the clipboard.
 import { expect } from 'claude-code/testing'
 import { test } from './testing'
 
-// Stands for the engine's answer on the given platform; the mod reads the clipboard on Windows alone.
+// Stands for the engine's answer on the given platform; the mod asks for the clipboard on Windows alone.
 const onPlatform = (on: any, platform: string) => on('session.info', () => ({ value: { platform } }) as any)
 
 // Stands for the engine beneath the mod: an edit that reaches it comes back with this mark.
@@ -171,63 +171,69 @@ test('the cut button keeps the text and toasts the reason when the copy fails', 
   await ui.unmount()
 })
 
-// Answers the PowerShell call that reads the clipboard; the call answers `stdout`.
+// Answers the PowerShell call that asks whether the clipboard holds a picture; the call
+// answers `stdout`. Records each call's arguments and each toast.
 function clipboardHolds(on: any, stdout: string) {
-  const runs: string[][] = []
+  const seen = { runs: [] as string[][], toasts: [] as string[] }
   on('process.run', (_: unknown, e: any) => {
-    runs.push(e.argv ?? e.command ?? [])
+    seen.runs.push(e.argv ?? [])
     return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  return runs
+  on('ui.toast', (_: unknown, e: any) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  return seen
 }
 
-const savedPicture = (path: string) => 'PICTURE ' + path + '\r\n'
+const PICTURE = 'PICTURE'
+const NO_PICTURE = ''
+const PICTURE_TOAST = 'Press Alt+V to paste the picture on the clipboard.'
 
 // Stands for the engine beneath the mod: it applies the edit's splice, then adds the mark.
-function engineSplices(on: any, mark = '') {
-  on('prompt.edit', (_: unknown, e: any) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end) + mark, cursor: e.start + e.inputText.length }))
+function engineSplices(on: any) {
+  on('prompt.edit', (_: unknown, e: any) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end) + PASSED_ON, cursor: e.start + e.inputText.length }))
 }
 
 // An empty paste at the end of "see ": what the composer gets when the clipboard holds only a picture.
 const pasteNothing = ($: any): Promise<any> => edit($, 'see ')
 
-test('an empty paste with only a picture on the clipboard pastes an @ mention of the saved PNG', async ($, on) => {
+test('an empty paste with a picture on the clipboard toasts Alt+V and passes on unchanged', async ($, on) => {
   onPlatform(on, 'windows')
   engineSplices(on)
-  clipboardHolds(on, savedPicture('C:\\Temp\\claude-paste\\paste-1.png'))
-  expect((await pasteNothing($)).text).toBe('see [ @C:/Temp/claude-paste/paste-1.png ] ')
-})
-
-test('a saved path with a space is quoted in the mention', async ($, on) => {
-  onPlatform(on, 'windows')
-  engineSplices(on)
-  clipboardHolds(on, savedPicture('C:\\My Temp\\paste-1.png'))
-  expect((await pasteNothing($)).text).toBe('see [ @"C:/My Temp/paste-1.png" ] ')
-})
-
-test('an empty paste with no picture on the clipboard passes on unchanged', async ($, on) => {
-  onPlatform(on, 'windows')
-  engineSplices(on, PASSED_ON)
-  clipboardHolds(on, '')
+  const seen = clipboardHolds(on, PICTURE + '\r\n')
   expect((await pasteNothing($)).text).toBe('see ' + PASSED_ON)
+  expect(seen.toasts).toEqual([PICTURE_TOAST])
+  expect(seen.runs.length).toBe(1)
+  expect(seen.runs[0]?.join(' ')).toContain('ContainsImage()')
+})
+
+test('an empty paste with no picture on the clipboard passes on with no toast', async ($, on) => {
+  onPlatform(on, 'windows')
+  engineSplices(on)
+  const seen = clipboardHolds(on, NO_PICTURE)
+  expect((await pasteNothing($)).text).toBe('see ' + PASSED_ON)
+  expect(seen.toasts).toEqual([])
 })
 
 test('Ctrl+V as a key passes on to the paste of Claude Code, with no PowerShell', async ($, on) => {
   onPlatform(on, 'windows')
-  engineSplices(on, PASSED_ON)
-  const runs = clipboardHolds(on, savedPicture('C:/x.png'))
+  engineSplices(on)
+  const seen = clipboardHolds(on, PICTURE)
   const CTRL_V = { key: 'v', ctrl: true }
   expect((await edit($, 'see ', CTRL_V)).text).toBe('see ' + PASSED_ON)
   expect((await edit($, '', CTRL_V)).text).toBe(PASSED_ON)
   await edit($, 'old', CTRL_A)
   expect((await edit($, 'old', CTRL_V)).text).toBe('old' + PASSED_ON)
-  expect(runs.length).toBe(0)
+  expect(seen.runs.length).toBe(0)
+  expect(seen.toasts).toEqual([])
 })
 
-test('off Windows the mod runs no PowerShell', async ($, on) => {
+test('off Windows the mod runs no PowerShell and shows no toast', async ($, on) => {
   onPlatform(on, 'linux')
-  engineSplices(on, PASSED_ON)
-  const runs = clipboardHolds(on, savedPicture('C:/x.png'))
+  engineSplices(on)
+  const seen = clipboardHolds(on, PICTURE)
   expect((await pasteNothing($)).text).toBe('see ' + PASSED_ON)
-  expect(runs.length).toBe(0)
+  expect(seen.runs.length).toBe(0)
+  expect(seen.toasts).toEqual([])
 })

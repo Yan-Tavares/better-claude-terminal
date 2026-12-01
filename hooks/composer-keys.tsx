@@ -8,8 +8,8 @@ import { isWindows } from './windows'
 // Ctrl+A selects the whole message: it highlights it until the next key, and copies nothing.
 // Backspace or Delete right after Ctrl+A deletes the highlighted message.
 // Ctrl+U cuts the whole message: copies it, then empties the composer.
-// A paste that arrives empty while the clipboard holds a picture puts the picture in as an
-// @ file mention (Windows only). Ctrl+V itself stays with Claude Code's own paste.
+// A paste that arrives empty while the clipboard holds a picture shows a toast that points to
+// Alt+V, Claude Code's own picture paste (Windows only). Ctrl+V itself stays with Claude Code.
 // Ctrl+X cuts the whole message too, through a hidden button in the composer's footer:
 // the composer never passes Ctrl+X to a mod, so /bct-setup-keys links Ctrl+X in keybindings.json to
 // the engine action CUT_ACTION, and the button takes that action's key (see README.md).
@@ -20,6 +20,8 @@ import { isWindows } from './windows'
 const CUT_ACTION = 'app:cycleDiffBase'
 
 const CUT_TOAST = 'Message cut to the clipboard.'
+
+const PICTURE_TOAST = 'Press Alt+V to paste the picture on the clipboard.'
 
 const POWERSHELL_TIMEOUT_MS = 10_000
 
@@ -61,40 +63,23 @@ function registerCutButton(on: On) {
   }).catch(($, e, next) => reportFailure($, e, next, 'the Ctrl+X cut button'))
 }
 
-// The picture on the clipboard, read through PowerShell (Windows only). It is saved as a PNG
-// file and pasted as an @ mention of that file in brackets, [ @path ], so Claude Code attaches
-// the picture to the message when it is sent. The script writes "PICTURE <path>" or nothing,
-// in UTF-8.
-const PICTURE_PREFIX = 'PICTURE '
-const READ_CLIPBOARD_PICTURE = [
-  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
-  'Add-Type -AssemblyName System.Windows.Forms, System.Drawing',
-  '$img = [System.Windows.Forms.Clipboard]::GetImage()',
-  'if ($img) {',
-  "  $dir = Join-Path $env:TEMP 'claude-paste'",
-  '  New-Item -ItemType Directory -Force -Path $dir | Out-Null',
-  "  $path = Join-Path $dir ('paste-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.png')",
-  '  $img.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)',
-  `  [Console]::Out.Write('${PICTURE_PREFIX}' + $path)`,
-  '}',
+// Whether the clipboard holds a picture, asked through PowerShell (Windows only). The script
+// writes PICTURE_MARK when it does, and nothing when it does not.
+const PICTURE_MARK = 'PICTURE'
+const ASK_CLIPBOARD_PICTURE = [
+  'Add-Type -AssemblyName System.Windows.Forms',
+  `if ([System.Windows.Forms.Clipboard]::ContainsImage()) { [Console]::Out.Write('${PICTURE_MARK}') }`,
 ].join('\n')
 
-// Answers the path of the picture saved from the clipboard, or null when the clipboard holds
-// no picture, when this is not Windows, or when PowerShell fails.
-async function readClipboardPicture($: EngineInterface): Promise<string | null> {
+// False also when this is not Windows, or when PowerShell fails.
+async function clipboardHoldsPicture($: EngineInterface): Promise<boolean> {
   try {
-    if (!(await isWindows($))) return null
-    const { stdout } = await $.process.run(['powershell', '-NoProfile', '-STA', '-Command', READ_CLIPBOARD_PICTURE], { timeoutMs: POWERSHELL_TIMEOUT_MS })
-    return stdout.startsWith(PICTURE_PREFIX) ? stdout.slice(PICTURE_PREFIX.length).trim() : null
+    if (!(await isWindows($))) return false
+    const { stdout } = await $.process.run(['powershell', '-NoProfile', '-STA', '-Command', ASK_CLIPBOARD_PICTURE], { timeoutMs: POWERSHELL_TIMEOUT_MS })
+    return stdout.trim() === PICTURE_MARK
   } catch {
-    return null
+    return false
   }
-}
-
-// An @ mention of a file; a path with a space goes in quotes.
-function mentionOf(path: string): string {
-  const slashed = path.replaceAll('\\', '/')
-  return slashed.includes(' ') ? `@"${slashed}"` : `@${slashed}`
 }
 
 // Ctrl+A: the message stays as it is and is drawn as selected.
@@ -120,10 +105,10 @@ async function handleEdit($: EngineInterface, e: PromptEditInput, next: (e: Prom
   if (!(await isCliSession($))) return next(e)
   const key = e.key
   // A terminal that pastes on Ctrl+V itself pastes nothing when the clipboard holds only a
-  // picture: the composer sees an empty paste, and the mod pastes the picture.
-  if (!key && e.inputText === '' && e.start === e.end) {
-    const picture = await readClipboardPicture($)
-    if (picture) return next({ ...e, inputText: `[ ${mentionOf(picture)} ] ` })
+  // picture: the composer sees an empty paste. A mod cannot attach a picture, so the toast
+  // points to Alt+V, which Claude Code reads as a key and answers with its own picture paste.
+  if (!key && e.inputText === '' && e.start === e.end && (await clipboardHoldsPicture($))) {
+    $.ui.toast(PICTURE_TOAST)
   }
   const wasHighlighted = highlighted === e.text
   highlighted = null
