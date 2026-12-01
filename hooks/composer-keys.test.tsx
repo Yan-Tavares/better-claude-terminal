@@ -1,0 +1,233 @@
+// Tests of composer-keys.tsx on a stand-in engine: the composer keys (Ctrl+A, Backspace or Delete, Ctrl+U),
+// the hidden cut button in the footer, and the paste of a picture.
+import { expect } from 'claude-code/testing'
+import { test } from './testing'
+
+// Stands for the engine's answer on the given platform; the mod reads the clipboard on Windows alone.
+const onPlatform = (on: any, platform: string) => on('session.info', () => ({ value: { platform } }) as any)
+
+// Stands for the engine beneath the mod: an edit that reaches it comes back with this mark.
+const PASSED_ON = '!'
+const COMPOSER = { origin: { kind: 'composer' }, inputText: '' } as const
+const COPY_FAILED = { isCopied: false, reason: 'no-clipboard' } as const
+const NOT_COPIED_TOAST = 'The message was not copied (no-clipboard).'
+const CUT_TOAST = 'Message cut to the clipboard.'
+const FOOTER = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'SessionMode' } as const
+
+const CTRL_A = { key: 'a', ctrl: true }
+const CTRL_U = { key: 'u', ctrl: true }
+
+// Answers the clipboard, the toasts and the engine's own edit, and records what the mod asked.
+function listen(on: any, copyResult: object = { isCopied: true }) {
+  const seen = { copies: [] as string[], surfaces: [] as unknown[], toasts: [] as string[] }
+  on('ui.copy', (_: unknown, e: any) => {
+    seen.copies.push(e.text)
+    seen.surfaces.push(e.surface)
+    return { value: copyResult }
+  })
+  on('ui.toast', (_: unknown, e: any) => {
+    seen.toasts.push(e.text)
+    return { value: undefined }
+  })
+  on('prompt.edit', (_: unknown, e: any) => ({ text: e.text + PASSED_ON, cursor: e.cursor }))
+  return seen
+}
+
+// Answers the composer for the cut button and records what the button writes into it.
+function holdComposer(on: any, text: string) {
+  const filled: object[] = []
+  on('prompt.read', () => ({ value: { text, cursor: text.length } }))
+  on('prompt.fill', (_: unknown, e: any) => {
+    filled.push({ text: e.text, mode: e.mode })
+    return { isFilled: true, text: e.text, cursor: 0 }
+  })
+  return filled
+}
+
+// The footer with no mode labels: the hidden cut button is all the mod adds.
+async function mountEmptyFooter($: any) {
+  return $.ui.mount({ ...FOOTER, props: { modes: [] } })
+}
+
+const edit = ($: any, text: string, key?: object, cursor = text.length): Promise<any> =>
+  $.prompt.edit({ ...COMPOSER, text, cursor, start: cursor, end: cursor, ...(key && { key }) })
+
+test('Ctrl+A highlights the whole message, keeps text and cursor and copies nothing', async ($, on) => {
+  const seen = listen(on)
+  const result = await edit($, 'hello world', CTRL_A, 3)
+  expect(result).toEqual({
+    text: 'hello world',
+    cursor: 3,
+    decorations: [{ start: 0, end: 11, color: 'inverseText', backgroundColor: 'suggestion' }],
+  })
+  expect(seen.copies).toEqual([])
+  expect(seen.toasts).toEqual([])
+})
+
+test('Backspace or Delete as the next edit empties the highlighted message', async ($, on) => {
+  listen(on)
+  for (const key of ['backspace', 'delete']) {
+    await edit($, 'hello', CTRL_A)
+    expect(await edit($, 'hello', { key })).toEqual({ text: '', cursor: 0 })
+  }
+})
+
+test('the highlight ends with the next edit, with a changed text, and for Ctrl or Meta keys', async ($, on) => {
+  listen(on)
+  const marked = (text: string) => text + PASSED_ON
+
+  await edit($, 'hello', CTRL_A)
+  await edit($, 'hello', { key: 'x' })
+  expect((await edit($, 'hello', { key: 'backspace' })).text).toBe(marked('hello'))
+
+  await edit($, 'hello', CTRL_A)
+  expect((await edit($, 'hello world', { key: 'backspace' })).text).toBe(marked('hello world'))
+
+  for (const modifier of [{ ctrl: true }, { meta: true }]) {
+    await edit($, 'hello', CTRL_A)
+    expect((await edit($, 'hello', { key: 'backspace', ...modifier })).text).toBe(marked('hello'))
+  }
+
+  expect((await edit($, 'hello', { key: 'delete' })).text).toBe(marked('hello'))
+})
+
+test('Ctrl+U copies the whole message, empties the composer and toasts', async ($, on) => {
+  const seen = listen(on)
+  expect(await edit($, 'bye', CTRL_U)).toEqual({ text: '', cursor: 0 })
+  expect(seen.copies).toEqual(['bye'])
+  expect(seen.toasts).toEqual([CUT_TOAST])
+})
+
+test('a failed copy on Ctrl+U keeps the text, toasts the reason and leaves nothing highlighted', async ($, on) => {
+  const seen = listen(on, COPY_FAILED)
+  expect(await edit($, 'hello', CTRL_U, 2)).toEqual({ text: 'hello', cursor: 2 })
+  expect(seen.toasts).toEqual([NOT_COPIED_TOAST])
+  expect((await edit($, 'hello', { key: 'backspace' })).text).toBe('hello' + PASSED_ON)
+})
+
+test('an empty composer and any other key pass on with no copy', async ($, on) => {
+  const seen = listen(on)
+  const passed: [string, object | undefined][] = [
+    ['', CTRL_A],
+    ['', CTRL_U],
+    ['hello', { key: 'a' }],
+    ['hello', { key: 'a', ctrl: true, shift: true }],
+    ['hello', { key: 'a', ctrl: true, meta: true }],
+    ['hello', { key: 'k', ctrl: true }],
+    ['hello', undefined],
+  ]
+  for (const [text, key] of passed) {
+    expect((await edit($, text, key)).text).toBe(text + PASSED_ON)
+  }
+  expect(seen.copies).toEqual([])
+  expect(seen.toasts).toEqual([])
+})
+
+test('the footer keeps the engine labels and hides the cut button', async ($) => {
+  const ui = await $.ui.mount({ ...FOOTER, props: { modes: ['focus'] } })
+  const tree: any = await ui.drawn()
+  expect(tree).toMatchObject({ type: 'Box', props: { flexDirection: 'column', alignItems: 'flex-end' } })
+  expect(tree.children).toHaveLength(2)
+  expect(tree.children[0]).toMatchObject({ type: 'engine' })
+  expect(await ui.keepsBeneath()).toBe(true)
+  expect(tree.children[1]).toMatchObject({ type: 'Box', props: { display: 'none' } })
+  expect(tree.children[1].children[0]).toMatchObject({
+    type: 'Button',
+    props: { key: 'cut', label: 'Ctrl+X cut message', action: 'app:cycleDiffBase', plain: true, dimColor: true },
+  })
+  await ui.unmount()
+})
+
+test('the cut button copies the message, empties the composer and toasts', async ($, on) => {
+  const seen = listen(on)
+  const filled = holdComposer(on, 'hello')
+  const ui = await mountEmptyFooter($)
+  await ui.press({ key: 'cut' })
+  expect(seen.copies).toEqual(['hello'])
+  expect(seen.surfaces).toEqual(['terminal'])
+  expect(filled).toEqual([{ text: '', mode: 'replace' }])
+  expect(seen.toasts).toEqual([CUT_TOAST])
+  await ui.unmount()
+})
+
+test('the cut button does nothing in an empty composer', async ($, on) => {
+  const seen = listen(on)
+  const filled = holdComposer(on, '')
+  const ui = await mountEmptyFooter($)
+  await ui.press({ key: 'cut' })
+  expect(seen.copies).toEqual([])
+  expect(filled).toEqual([])
+  expect(seen.toasts).toEqual([])
+  await ui.unmount()
+})
+
+test('the cut button keeps the text and toasts the reason when the copy fails', async ($, on) => {
+  const seen = listen(on, COPY_FAILED)
+  const filled = holdComposer(on, 'hello')
+  const ui = await mountEmptyFooter($)
+  await ui.press({ key: 'cut' })
+  expect(filled).toEqual([])
+  expect(seen.toasts).toEqual([NOT_COPIED_TOAST])
+  await ui.unmount()
+})
+
+// Answers the PowerShell call that reads the clipboard; the call answers `stdout`.
+function clipboardHolds(on: any, stdout: string) {
+  const runs: string[][] = []
+  on('process.run', (_: unknown, e: any) => {
+    runs.push(e.argv ?? e.command ?? [])
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return runs
+}
+
+const savedPicture = (path: string) => 'PICTURE ' + path + '\r\n'
+
+// Stands for the engine beneath the mod: it applies the edit's splice, then adds the mark.
+function engineSplices(on: any, mark = '') {
+  on('prompt.edit', (_: unknown, e: any) => ({ text: e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end) + mark, cursor: e.start + e.inputText.length }))
+}
+
+// An empty paste at the end of "see ": what the composer gets when the clipboard holds only a picture.
+const pasteNothing = ($: any): Promise<any> => edit($, 'see ')
+
+test('an empty paste with only a picture on the clipboard pastes an @ mention of the saved PNG', async ($, on) => {
+  onPlatform(on, 'windows')
+  engineSplices(on)
+  clipboardHolds(on, savedPicture('C:\\Temp\\claude-paste\\paste-1.png'))
+  expect((await pasteNothing($)).text).toBe('see [ @C:/Temp/claude-paste/paste-1.png ] ')
+})
+
+test('a saved path with a space is quoted in the mention', async ($, on) => {
+  onPlatform(on, 'windows')
+  engineSplices(on)
+  clipboardHolds(on, savedPicture('C:\\My Temp\\paste-1.png'))
+  expect((await pasteNothing($)).text).toBe('see [ @"C:/My Temp/paste-1.png" ] ')
+})
+
+test('an empty paste with no picture on the clipboard passes on unchanged', async ($, on) => {
+  onPlatform(on, 'windows')
+  engineSplices(on, PASSED_ON)
+  clipboardHolds(on, '')
+  expect((await pasteNothing($)).text).toBe('see ' + PASSED_ON)
+})
+
+test('Ctrl+V as a key passes on to the paste of Claude Code, with no PowerShell', async ($, on) => {
+  onPlatform(on, 'windows')
+  engineSplices(on, PASSED_ON)
+  const runs = clipboardHolds(on, savedPicture('C:/x.png'))
+  const CTRL_V = { key: 'v', ctrl: true }
+  expect((await edit($, 'see ', CTRL_V)).text).toBe('see ' + PASSED_ON)
+  expect((await edit($, '', CTRL_V)).text).toBe(PASSED_ON)
+  await edit($, 'old', CTRL_A)
+  expect((await edit($, 'old', CTRL_V)).text).toBe('old' + PASSED_ON)
+  expect(runs.length).toBe(0)
+})
+
+test('off Windows the mod runs no PowerShell', async ($, on) => {
+  onPlatform(on, 'linux')
+  engineSplices(on, PASSED_ON)
+  const runs = clipboardHolds(on, savedPicture('C:/x.png'))
+  expect((await pasteNothing($)).text).toBe('see ' + PASSED_ON)
+  expect(runs.length).toBe(0)
+})

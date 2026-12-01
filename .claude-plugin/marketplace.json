@@ -1,0 +1,16 @@
+{
+  "name": "better-claude-terminal",
+  "owner": {
+    "name": "Yan Tavares"
+  },
+  "metadata": {
+    "description": "A Claude Code mod that makes the terminal cleaner and shows more of what Claude does"
+  },
+  "plugins": [
+    {
+      "name": "better-claude-terminal",
+      "source": "./",
+      "description": "A cleaner Claude Code terminal: framed messages, skill and agent pills, the model, cache time, plan limits and context around the composer, Windows-style composer keys, and Windows notifications."
+    }
+  ]
+}
