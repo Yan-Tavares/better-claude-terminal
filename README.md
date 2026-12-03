@@ -14,7 +14,7 @@ Reduces the tool call/output verbose. Improves padding. Improves contrast betwee
 
 <img src="docs/screens/overview.png" alt="The same Claude Code session twice: on the left as Claude Code ships, on the right with better-claude-terminal" width="100%">
 
-<sub>One scripted session, run twice. Left: Claude Code with its default settings. Right: Claude Code with the mod, in the fullscreen view, with a session colour picked with <code>/color</code>.</sub>
+<sub>One scripted session, run twice. Left: Claude Code in its normal view. Right: Claude Code with the mod, in the fullscreen view, with a session colour picked with <code>/color</code>.</sub>
 
 </div>
 
@@ -103,6 +103,8 @@ Your message, the skills and agents Claude calls, your answers to its questions,
 ### Compact results
 
 Fullscreen view only (`/tui fullscreen`). Each tool call shows its command and one dim line, such as `⎿ ▸ 21 lines`, in place of its result. Click the line to open the full command and result. Click again to close them.
+
+In the fullscreen view, Claude Code itself folds each shell command, file read and search into one summary line, such as `Ran 1 shell command`. The mod's line shows on the rows that Claude Code keeps: edits, agent and skill calls, and the commands inside a REPL script.
 
 - A failed call keeps its error on screen.
 - Ctrl+O and `--verbose` show every result in full.
