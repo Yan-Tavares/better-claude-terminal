@@ -29,18 +29,19 @@ However Claude launched their **Experimental Code Mode** and it was said that it
 | Your messages, Claude's replies and the tool work look alike. | [Message frame](#message-frame): a frame around your messages, and a bar in the session colour beside Claude's replies. |
 | Tool output fills the screen, but you rarely read it. | [Compact results](#compact-results): each tool call shows its command, and a click opens the output (fullscreen view). |
 | Focus view hides which skills Claude loads and which agents it starts. | [Message frame](#message-frame): skill and agent pills, and your answers to Claude's questions, under the tool line, also in focus view. |
+| The composer has no space between it and the conversation. | [Model status](#model-status): the band above the composer, with an empty row above it. |
 | You cannot see the model and effort without running a command. | [Model status](#model-status): the model and effort on a row under the composer. |
 | Agents pile up at the bottom, and you cannot see which agent started which. | [Model status](#model-status): a tree of the working agents under the model row. |
 | You have no feel for how long your plan limits last. | [Model status](#model-status): limit meters with a forecast, an outlook line, a context meter and the time the prompt cache stays warm. |
-| The composer has no space between it and the conversation. | [Model status](#model-status): the band above the composer, with an empty row above it. |
-| The composer lacks the usual keys. | [Composer keys](#composer-keys): select all and cut the message. When Ctrl+V cannot paste a picture, a toast points to Alt+V (Windows only). |
+| The prompt cache goes cold while you read or think, and the next message writes it again, which costs more than a read. | [Model status](#model-status): an Auto-rewarm switch that sends Claude a short prompt before the cache goes cold (fullscreen view). |
 | Claude Code's own notifications do nothing in the Windows or VS Code terminal. | [Windows notifications](#windows-notifications): a Windows notification when Claude finishes or needs you. |
+| The composer lacks the usual keys. | [Composer keys](#composer-keys): select all, and cut the message or the part you selected. When Ctrl+V cannot paste a picture, a toast points to Alt+V (Windows only). |
 
 ## Compatibility & Requirements
 
 **Windows terminals** (PowerShell and CMD) with Claude Terminal installed, callable via `claude`. Windows terminals within VS Code also have full compatibility. Features are fully disabled at Claude VS Code extension, desktop app and SDK by filtering via `CLAUDE_CODE_ENTRYPOINT`. 
 
-**The fullscreen view is recommended** (`/tui fullscreen`) for complete functionality of the parts you click: compact results, agent rows, the Auto-rewarm switch and the notification bell. Clicks reach the mod only in that view. 
+**The fullscreen view is recommended** (`/tui fullscreen`) for complete functionality of the parts you click: compact results, agent rows, the Auto-rewarm switch, the notification bell, and Ctrl+X on a part of the message you selected. Clicks and mouse selections reach the mod only in that view. 
 
 **Hardware acceleration is also recommended** for better reading of the usage bars. However, all features will still function without it.
 
@@ -155,10 +156,12 @@ On track with 5H and W limits.
 | Ctrl+A | Selects the whole message, without copying |
 | Backspace or Delete, right after Ctrl+A | Deletes the whole message |
 | Ctrl+U | Cuts the whole message |
-| Ctrl+X | Cuts the whole message (needs `/bct-setup-keys`) |
+| Ctrl+X | Cuts the part of the message you selected with the mouse (fullscreen view), or else the whole message (needs `/bct-setup-keys`) |
 | Ctrl+V with only a picture on the clipboard (Windows only) | The terminal pastes nothing. The mod shows a toast that says to press Alt+V, Claude Code's own picture paste. |
 
 In an empty composer, Ctrl+A and Ctrl+U keep their normal action.
+
+The mod learns the selected text, but not where it lies. So a selected text that is in the message more than once is not cut, and a toast asks for a longer part. Part of a run such as `aaaaaa` is still cut, because a cut at any place there leaves the same message. A selection made before your last key in the composer is old, and Ctrl+X cuts the whole message. If you select the same text again after you type, that selection also counts as old.
 
 #### Ctrl+X
 

@@ -1,6 +1,6 @@
 {
   "name": "better-claude-terminal",
-  "version": "0.1.26",
+  "version": "0.1.27",
   "description": "A cleaner Claude Code terminal: framed messages, skill and agent pills, the model, cache time, plan limits and context around the composer, Windows-style composer keys, and Windows notifications.",
   "license": "MIT",
   "types": "./types/index.d.ts",
