@@ -12,7 +12,9 @@ import { isWindows } from './windows'
 // Cache 54m left".
 // While agents run, they hang under that row as a tree, one line each with its model,
 // effort, status and tokens. A press on an agent opens its transcript in the main view; a
-// press on the model row goes back. Claude Code's own agent list under the composer is hidden.
+// press on the model row goes back. A tree longer than 10 rows shows 9 agents at a time, with a
+// row of "▲ n more" and "▼ n more" buttons under them. Claude Code's own agent list under the
+// composer is hidden.
 // The band above the composer shows whether the plan's limits last until they reset, the
 // 5-hour and weekly limits, and how full the context window is.
 // The model is read when the session starts, after each /model, and at the start of each
@@ -161,6 +163,24 @@ function branchLines(children: ReadonlyMap<string | undefined, TreeAgent[]>, par
 export function agentTree(root: TreeLine, agents: readonly TreeAgent[]): TreeLine[] {
   const lines = branchLines(childrenByParent(agents), undefined, '')
   return lines.length > 0 ? [root, ...lines] : []
+}
+
+// The tree takes at most TREE_ROWS rows. A longer tree shows a window of WINDOW_ROWS agents, with
+// a row under it whose buttons move the window a page up or down; clicks reach them in the
+// fullscreen view.
+const TREE_ROWS = 10
+const WINDOW_ROWS = TREE_ROWS - 1
+
+// The first tree line the window shows; a reload starts at the top.
+let treeOffset = 0
+
+// The lines of a tree of lineCount lines that show, from offset, kept inside the tree, and how
+// many lines are hidden above and below them.
+export function treeWindow(lineCount: number, offset: number): { start: number; end: number; above: number; below: number } {
+  if (lineCount <= TREE_ROWS) return { start: 0, end: lineCount, above: 0, below: 0 }
+  const start = Math.min(Math.max(0, offset), lineCount - WINDOW_ROWS)
+  const end = start + WINDOW_ROWS
+  return { start, end, above: start, below: lineCount - end }
 }
 
 // The timer that redraws the tree while agents work; null while none do.
@@ -558,6 +578,12 @@ function registerModelRow(on: On) {
     if (tree.length > 0) watchAgents($)
     else stopWatching()
     if (!text && !cache && tree.length === 0) return next(e)
+    const view = treeWindow(tree.length, treeOffset)
+    treeOffset = view.start
+    const moveTree = (by: number) => {
+      treeOffset = view.start + by
+      return redraw($)
+    }
     const { Box, Button, Text } = $.ui.resolve(e)
     // A press on a row puts that agent's transcript in the main view; a press on the
     // model row brings the main conversation back. An empty last row leaves some space
@@ -583,13 +609,21 @@ function registerModelRow(on: On) {
           </Box>
           {hasBell && <Button key="bell" label={isNotifyOn ? '🕭 ON' : '🕭 OFF'} plain dimColor={!isNotifyOn} onPress={() => toggleNotifications($)} />}
         </Box>
-        {tree.map(line => (
+        {tree.slice(view.start, view.end).map(line => (
           <Box key={line.agentId}>
             <Text>{line.branch}</Text>
             <Button key={`agent-${line.agentId}`} label={line.text} plain onPress={() => $.ui.view({ agentId: line.agentId })} />
             <Text dimColor>{line.details && ` · ${line.details}`}</Text>
           </Box>
         ))}
+        {(view.above > 0 || view.below > 0) && (
+          <Box key="tree-pages">
+            <Text>{'   '}</Text>
+            {view.above > 0 && <Button key="tree-up" label={`▲ ${view.above} more`} plain dimColor onPress={() => moveTree(-WINDOW_ROWS)} />}
+            {view.above > 0 && view.below > 0 && <Text>{'   '}</Text>}
+            {view.below > 0 && <Button key="tree-down" label={`▼ ${view.below} more`} plain dimColor onPress={() => moveTree(WINDOW_ROWS)} />}
+          </Box>
+        )}
         <Text>{' '}</Text>
       </Box>
     )

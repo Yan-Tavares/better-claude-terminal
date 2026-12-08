@@ -31,7 +31,7 @@ However Claude launched their **Experimental Code Mode** and it was said that it
 | Focus view hides which skills Claude loads and which agents it starts. | [Message frame](#message-frame): skill and agent pills, and your answers to Claude's questions, under the tool line, also in focus view. |
 | The composer has no space between it and the conversation. | [Model status](#model-status): the band above the composer, with an empty row above it. |
 | You cannot see the model and effort without running a command. | [Model status](#model-status): the model and effort on a row under the composer. |
-| Agents pile up at the bottom, and you cannot see which agent started which. | [Model status](#model-status): a tree of the working agents under the model row. |
+| Agents pile up at the bottom, and you cannot see which agent started which. | [Model status](#model-status): a tree of the working agents under the model row, at most 10 rows high, with page buttons. |
 | You have no feel for how long your plan limits last. | [Model status](#model-status): limit meters with a forecast, an outlook line, a context meter and the time the prompt cache stays warm. |
 | The prompt cache goes cold while you read or think, and the next message writes it again, which costs more than a read. | [Model status](#model-status): an Auto-rewarm switch that sends Claude a short prompt before the cache goes cold (fullscreen view). |
 | Claude Code's own notifications do nothing in the Windows or VS Code terminal. | [Windows notifications](#windows-notifications): a Windows notification when Claude finishes or needs you. |
@@ -129,6 +129,7 @@ Opus 5.5 · high · Cache 54m left · Auto-rewarm OFF                    🕭 ON
 ```
 
 - **Agents:** click an agent to see its transcript in the main view. Click the model row to go back. The tree replaces Claude Code's own agent list, and "↓ to manage" still opens that list.
+- **Long trees:** the tree takes at most 10 rows. A longer tree shows 9 agents, with "▲ n more" and "▼ n more" under them. Click those to move a page up or down. The mouse wheel does not scroll the tree: Claude Code sends the wheel to a mod only in a side pane or the band above the composer.
 - **Cache:** the time before the prompt cache goes cold, counted from the main conversation's last request. "COLD" means the next message writes the cache again, which costs more than a read. A compaction also makes the cache cold.
 - **Auto-rewarm:** a click moves it to the next mode: OFF, ONCE, ON. While it is ONCE or ON and no turn runs, the mod sends Claude a short prompt before the cache goes cold: 5 minutes before for a 1-hour cache, 1 minute before for a 5-minute cache. ONCE sends one prompt, then turns OFF. Each prompt costs a cache read and a one-word reply, and stays in the conversation. A cache that is already cold gets no prompt. Each new session starts with OFF.
 - **Bell:** see [Windows notifications](#windows-notifications).

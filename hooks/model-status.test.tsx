@@ -1,6 +1,6 @@
 import { expect } from 'claude-code/testing'
 import { test } from './testing'
-import { agentTree, cacheText, hintTail, isRewarmDue, lifetimeOf, limitOutlook, meterCells, readableModel, resetLabel, tokenAmount } from './model-status'
+import { agentTree, cacheText, hintTail, isRewarmDue, lifetimeOf, limitOutlook, meterCells, readableModel, resetLabel, tokenAmount, treeWindow } from './model-status'
 
 const HINT = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'PromptHint' } as const
 
@@ -120,9 +120,9 @@ test('the row above the composer shows the context meter', async ($, on) => {
 })
 
 
-// Stands for the engine around the model row on the given platform: the model, no agents, a
+// Stands for the engine around the model row on the given platform: the model, the agents, a
 // context reading, and a store that keeps the bell's last choice.
-function modelRowEngine(on: any, platform: string) {
+function modelRowEngine(on: any, platform: string, agents: object[] = []) {
   const stored: Record<string, unknown> = {}
   on('store.get', (_: unknown, e: any) => ({ value: stored[e.key] }) as any)
   on('store.set', (_: unknown, e: any) => ((stored[e.key] = e.value), { value: undefined }) as any)
@@ -132,7 +132,7 @@ function modelRowEngine(on: any, platform: string) {
   on('ui.render', () => ({ type: 'Text', props: {}, children: [''] }) as any)
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('command.run', () => ({ text: '' }))
-  on('agent.list', () => ({ value: [] }) as any)
+  on('agent.list', () => ({ value: agents }) as any)
   return stored
 }
 
@@ -148,6 +148,43 @@ test('the bell turns the notifications of this session off and on and keeps the 
   expect(await ui.find({ type: 'Button', text: '🕭 OFF' } as any)).toBeDefined()
   await ui.press({ key: 'bell' })
   expect(stored.notificationsOn).toBe(true)
+  await ui.unmount()
+})
+
+test('a tree of up to 10 lines shows whole; a longer one shows 9 lines at a time, kept inside the tree', () => {
+  expect(treeWindow(10, 0)).toEqual({ start: 0, end: 10, above: 0, below: 0 })
+  expect(treeWindow(10, 5)).toEqual({ start: 0, end: 10, above: 0, below: 0 })
+  expect(treeWindow(20, 0)).toEqual({ start: 0, end: 9, above: 0, below: 11 })
+  expect(treeWindow(20, 9)).toEqual({ start: 9, end: 18, above: 9, below: 2 })
+  expect(treeWindow(20, 18)).toEqual({ start: 11, end: 20, above: 11, below: 0 })
+  expect(treeWindow(20, -9)).toEqual({ start: 0, end: 9, above: 0, below: 11 })
+})
+
+test('the page buttons under a long tree move its window and say what is hidden', async ($, on) => {
+  const agents = Array.from({ length: 20 }, (_, i) => ({ id: `a${i}`, description: `Agent ${i}`, status: 'running' }))
+  modelRowEngine(on, 'macos', agents)
+  on('clock.every', () => ({ value: undefined }) as any)
+  await $.command.run({ command: 'model', args: '' } as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  const shows = async (text: string) => (await ui.find({ type: 'Button', text } as any)) !== undefined
+  expect([await shows('Agent 0'), await shows('Agent 8'), await shows('Agent 9')]).toEqual([true, true, false])
+  expect([await shows('▼ 11 more'), await shows('▲ 0 more')]).toEqual([true, false])
+  await ui.press({ key: 'tree-down' })
+  expect([await shows('Agent 8'), await shows('Agent 9'), await shows('Agent 17'), await shows('Agent 18')]).toEqual([false, true, true, false])
+  expect([await shows('▲ 9 more'), await shows('▼ 2 more')]).toEqual([true, true])
+  await ui.press({ key: 'tree-down' })
+  expect([await shows('Agent 11'), await shows('Agent 19'), await shows('▲ 11 more')]).toEqual([true, true, true])
+  expect(await ui.find({ key: 'tree-down' } as any)).toBeUndefined()
+  await ui.press({ key: 'tree-up' })
+  expect(await shows('Agent 2')).toBe(true)
+  // As agents finish, the window stays inside the tree, and a short tree shows whole.
+  agents.splice(5)
+  await $.command.run({ command: 'model', args: '' } as any)
+  const short = await $.ui.mount(MODEL_ROW as any)
+  expect(await short.find({ type: 'Button', text: 'Agent 0' } as any)).toBeDefined()
+  expect(await short.find({ key: 'tree-up' } as any)).toBeUndefined()
+  expect(await short.find({ key: 'tree-down' } as any)).toBeUndefined()
+  await short.unmount()
   await ui.unmount()
 })
 
