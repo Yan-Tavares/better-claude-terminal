@@ -56,36 +56,40 @@ function transcriptOf(...rows: object[]) {
   return [request, ...rows].map(row => JSON.stringify(row)).join('\n')
 }
 
+// Returns a function that adds a row to the transcript.
 function engineWithTranscript(on: any, transcript: string) {
+  let text = transcript
   engineRows(on)
   on('clock.every', () => ({ value: undefined }) as any)
   on('command.register', () => ({ value: undefined }) as any)
   on('session.info', () => ({ value: { transcriptPath: 'session.jsonl' } }))
   on('fs.exists', () => ({ value: true }))
-  on('fs.stat', () => ({ value: { size: transcript.length } }))
-  on('fs.read', () => ({ value: transcript }))
+  on('fs.stat', () => ({ value: { size: text.length } }))
+  on('fs.read', () => ({ value: text }))
   on('session.start', () => ({ cwd: '/' }) as any)
-  on('session.compact', (_: unknown, e: any) => ({ messages: e.messages }) as any)
+  on('command.run', () => ({ text: '' }))
+  return (row: object) => { text = `${text}\n${JSON.stringify(row)}` }
 }
 
-const SUMMARY = { role: 'user', text: 'The summary of the conversation.', toolUses: [] }
+const COMPACTION = { type: 'system', subtype: 'compact_boundary', isSidechain: false }
 const START = { cwd: '/', surface: 'terminal', isInteractive: true, source: 'startup' }
 const cacheShown = async (hint: any) => (await hint.findAll({ type: 'Text' } as any)).map((found: any) => found.text).find((text: string) => /left$|^COLD$/.test(text ?? ''))
 
 test('a compaction after the last request in the transcript reads as cold', async ($, on) => {
-  engineWithTranscript(on, transcriptOf({ type: 'system', subtype: 'compact_boundary', isSidechain: false }))
+  engineWithTranscript(on, transcriptOf(COMPACTION))
   await ($ as any).session.start(START)
   const hint = await $.ui.mount({ ...SITE, component: 'PromptHint', props: HINT_PROPS } as any)
   expect(await cacheShown(hint)).toBe('COLD')
   await hint.unmount()
 })
 
-test('a compaction makes the cache cold', async ($, on) => {
-  engineWithTranscript(on, transcriptOf())
+test('/compact makes the cache cold', async ($, on) => {
+  const addRow = engineWithTranscript(on, transcriptOf())
   await ($ as any).session.start(START)
   const hint = await $.ui.mount({ ...SITE, component: 'PromptHint', props: HINT_PROPS } as any)
   expect(await cacheShown(hint)).toBe('59m left')
-  await ($ as any).session.compact({ trigger: 'manual', messages: [SUMMARY] })
+  addRow(COMPACTION)
+  await $.command.run({ command: 'compact', args: '' } as any)
   expect(await cacheShown(hint)).toBe('COLD')
   await hint.unmount()
 })

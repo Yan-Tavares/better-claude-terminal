@@ -142,18 +142,13 @@ export function pillsOf(calls: readonly Call[]): Pill[] {
 // Pills heard as their calls started, not yet shown by a tool line. Claude Code adds a call
 // made from inside a script to a tool line only when the script ends, so the live line shows
 // these until a tool line shows the call.
-// A pill heard with its call's id leaves by that id; a skill heard without one (expanded for
-// the model, from a script) leaves by its name.
+// A pill heard with its call's id leaves by that id; one heard without an id leaves by its name.
 type LivePill = { pill: Pill; id?: string }
 let livePills: LivePill[] = []
 
 // The ids of the calls a tool line has shown. A call shown here once does not drop a pill
 // again when its line is drawn again, so a skill called a second time stays live.
 const shownCalls = new Set<string>()
-
-// The skills whose Skill call the mod heard, until the engine expands each for the model.
-// That expansion belongs to the call already noted, so it adds no pill of its own.
-const calledSkills = new Set<string>()
 
 function noteLivePill($: EngineInterface, pill: Pill | undefined, id?: string) {
   // Claude Code can draw a call's own row before the call starts: that row has shown it.
@@ -198,7 +193,6 @@ function dropLiveAgentPills(): boolean {
 // Empties the live line. Runs at the end of the main turn.
 export function clearLivePills() {
   livePills = []
-  calledSkills.clear()
 }
 
 // The live line is another component from the tool line that took its pills: draws it again
@@ -337,17 +331,6 @@ function registerLivePills(on: On) {
     if (e.agentId) return next(e)
     const pill = pillOf({ tool: e.tool, input: e })
     noteLivePill($, pill, e.tool_use_id)
-    if (pill?.kind === 'skill') calledSkills.add(pillKey(pill))
-    return next(e)
-  }).catch(($, e, next) => reportFailure($, e, next, 'the live pills'))
-
-  // Claude Code expands a skill's text for the model here. A Skill call made from inside a
-  // script does so without a tool.call the mod hears. The expansion of a call the mod heard
-  // adds nothing: its pill is noted already, and may have left the live line.
-  on('skill.prompt', async ($, e, next) => {
-    if (!(await isCliSession($))) return next(e)
-    const pill: Pill = { kind: 'skill', label: e.skill }
-    if (!calledSkills.delete(pillKey(pill))) noteLivePill($, pill)
     return next(e)
   }).catch(($, e, next) => reportFailure($, e, next, 'the live pills'))
 }

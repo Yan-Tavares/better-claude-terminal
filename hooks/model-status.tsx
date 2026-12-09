@@ -526,15 +526,13 @@ function registerStatusEvents(on: On) {
     return next(e)
   }).catch(($, e, next) => reportFailure($, e, next, 'the model row'))
 
-  // A finished compaction of the main conversation makes the cache cold. A precompute
-  // installs nothing, and a skip leaves the conversation as it was.
-  on('session.compact', async ($, e, next) => {
+  // After /compact, the transcript tells whether the compaction ran: then the cache is cold.
+  on('command.run', { command: 'compact' }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
     const result = await next(e)
-    if (!e.agentId && e.trigger !== 'precompute' && result.messages) {
-      markCacheCold()
-      redraw($)
-    }
+    lastRequestAt = undefined
+    await readLastRequest($)
+    await redraw($)
     return result
   }).catch(($, e, next) => reportFailure($, e, next, 'the cache time'))
 

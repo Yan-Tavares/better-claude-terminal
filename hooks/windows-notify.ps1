@@ -1,7 +1,13 @@
-# Shows one Windows notification for a Claude Code hook event. windows-notify.ts runs it and
-# passes the hook's JSON input on stdin. The title names the chat and the project folder.
-# The text is the start of the reply or of the message. -Text is the text when there is none.
-param([string]$Text = 'Claude Code needs you.')
+# Shows one Windows notification for Claude Code's Notification event. The command hook in
+# hooks.json runs it and passes the event's JSON on stdin. The title names the chat and the project
+# folder. The text is the start of the event's message. For "Claude is waiting for your input"
+# (idle_prompt), it is the start of Claude's last reply in the transcript.
+$body = 'Claude Code needs you.'
+
+# The mod acts only in the claude command (cli-only.ts), so the command hook does too.
+if ($env:CLAUDE_CODE_ENTRYPOINT -and $env:CLAUDE_CODE_ENTRYPOINT -ne 'cli') { exit }
+# The mod writes this file while the bell of the session is off. The command hook gets both values.
+if ($env:CLAUDE_PLUGIN_DATA -and $env:CLAUDE_PID -and (Test-Path -LiteralPath (Join-Path $env:CLAUDE_PLUGIN_DATA "muted-$env:CLAUDE_PID"))) { exit }
 
 $PREVIEW_CHARS = 160
 $TAIL_BYTES = 4MB
@@ -56,14 +62,16 @@ try {
   $hook = $hookInput | ConvertFrom-Json
   $place = @()
   $reply = $hook.message
-  if (-not $reply) { $reply = $hook.last_assistant_message }
   if ($hook.transcript_path -and (Test-Path -LiteralPath $hook.transcript_path)) {
     $tail = Read-Tail $hook.transcript_path
     $chat = Get-ChatName $hook.transcript_path $tail
     if ($chat) { $place += $chat }
-    if (-not $reply) { $reply = Get-LastReply $tail }
+    if (-not $reply -or $hook.notification_type -eq 'idle_prompt') {
+      $last = Get-LastReply $tail
+      if ($last) { $reply = $last }
+    }
   }
-  if ($reply) { $Text = Get-Preview $reply }
+  if ($reply) { $body = Get-Preview $reply }
   if ($hook.cwd) { $place += Split-Path -Leaf $hook.cwd }
   if ($place.Count -gt 0) { $title = $place -join ' - ' }
 } catch {}
@@ -72,7 +80,7 @@ try {
 $template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
 $lines = $template.GetElementsByTagName('text')
 $lines.Item(0).AppendChild($template.CreateTextNode($title)) | Out-Null
-$lines.Item(1).AppendChild($template.CreateTextNode($Text)) | Out-Null
+$lines.Item(1).AppendChild($template.CreateTextNode($body)) | Out-Null
 # Windows shows a notification only for a registered app; this is Windows PowerShell's id.
 $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show([Windows.UI.Notifications.ToastNotification]::new($template))

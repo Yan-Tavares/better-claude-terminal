@@ -1,5 +1,18 @@
 {
   "modules": [
     "./register.tsx"
-  ]
+  ],
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "command -v powershell >/dev/null 2>&1 && powershell -NoProfile -ExecutionPolicy Bypass -File \"${CLAUDE_PLUGIN_ROOT}/hooks/windows-notify.ps1\"; exit 0",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
 }

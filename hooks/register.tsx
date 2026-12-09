@@ -4,7 +4,7 @@ import { register as registerCompactResults } from './compact-results'
 import { register as registerComposerKeys } from './composer-keys'
 import { clearLivePills, refreshColor, register as registerMessageFrame } from './message-frame'
 import { noteTurnEnd, register as registerModelStatus, startModelStatus } from './model-status'
-import { register as registerWindowsNotify, startNotifySwitch } from './windows-notify'
+import { startNotifySwitch } from './windows-notify'
 import { register as registerSetupKeys, startSetupKeys } from './setup-keys'
 import { isCliSession } from './cli-only'
 import { reportFailure } from './report-failure'
@@ -36,5 +36,4 @@ export const register: Register = (on, options) => {
   registerComposerKeys(on, options)
   registerCompactResults(on, options)
   registerSetupKeys(on, options)
-  registerWindowsNotify(on, options)
 }

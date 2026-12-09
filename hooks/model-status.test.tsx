@@ -138,6 +138,9 @@ function modelRowEngine(on: any, platform: string, agents: object[] = []) {
 
 test('the bell turns the notifications of this session off and on and keeps the choice for new sessions', async ($, on) => {
   const stored = modelRowEngine(on, 'windows')
+  on('process.hookEnv', () => ({ value: { CLAUDE_PLUGIN_DATA: 'C:/data', CLAUDE_PID: '42' } }) as any)
+  on('fs.write', () => ({ value: undefined }) as any)
+  on('fs.remove', () => ({ value: undefined }) as any)
   await $.command.run({ command: 'model', args: '' } as any)
   const ui = await $.ui.mount(MODEL_ROW as any)
   expect(await ui.find({ type: 'Button', text: '🕭 ON' } as any)).toBeDefined()
@@ -295,6 +298,7 @@ test('a part that fails shows one toast, and the command it hooks still answers'
 const START = { cwd: '/', surface: 'terminal', isInteractive: true, source: 'startup' }
 const REWARM_PROMPT = 'Cache keep-alive from better-claude-terminal. Reply with only: ok'
 const HOUR_CACHE = { ephemeral_1h_input_tokens: 10 }
+const COMPACTION = { type: 'system', subtype: 'compact_boundary', isSidechain: false }
 
 // A transcript: one JSON row per line, oldest first.
 const jsonl = (...rows: object[]) => rows.map(row => JSON.stringify(row)).join('\n')
@@ -308,21 +312,25 @@ const request = (minutes: number, cacheCreation?: object, extra: object = {}) =>
 })
 
 // Stands for the engine around a session start whose transcript holds `transcript`. The clock
-// starts now and moves only when the test moves it. Returns the clock and the reads of the file.
-function sessionWithTranscript(on: any, transcript: string, size = transcript.length) {
+// starts now and moves only when the test moves it. Returns the clock, the reads of the file and
+// a function that adds rows to the transcript.
+function sessionWithTranscript(on: any, transcript: string, size?: number) {
   const clock = mock.clock(on, { now: Date.now() })
   const reads: any[] = []
+  let text = transcript
   mock.store(on)
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.info', () => ({ value: { transcriptPath: 'session.jsonl', platform: 'macos' } }))
   on('fs.exists', () => ({ value: true }))
-  on('fs.stat', () => ({ value: { size } }))
-  on('fs.read', (_: unknown, e: any) => (reads.push({ offset: e.offset, length: e.length }), { value: transcript }) as any)
+  on('fs.stat', () => ({ value: { size: size ?? text.length } }))
+  on('fs.read', (_: unknown, e: any) => (reads.push({ offset: e.offset, length: e.length }), { value: text }) as any)
   on('agent.list', () => ({ value: [] }) as any)
   on('ui.render', () => ({ type: 'Text', props: {}, children: [''] }) as any)
   on('command.register', () => ({ value: undefined }) as any)
   on('session.start', () => ({ cwd: '/' }) as any)
-  return { clock, reads }
+  on('command.run', () => ({ text: '' }))
+  const addRows = (...rows: object[]) => { text = `${text}\n${jsonl(...rows)}` }
+  return { clock, reads, addRows }
 }
 
 const cacheShown = async (ui: any) =>
@@ -330,7 +338,7 @@ const cacheShown = async (ui: any) =>
 
 test('the cache time counts from the newest main request, with the lifetime of the newest request that names one', async ($, on) => {
   sessionWithTranscript(on, jsonl(
-    { type: 'system', subtype: 'compact_boundary', isSidechain: false },
+    COMPACTION,
     request(10.5, HOUR_CACHE),
     request(2.5),
     request(0.5, { ephemeral_5m_input_tokens: 10 }, { isSidechain: true }),
@@ -342,7 +350,7 @@ test('the cache time counts from the newest main request, with the lifetime of t
 })
 
 test('a request that wrote no cache reads as a cache of 5 minutes, and a compaction before it does not make it cold', async ($, on) => {
-  sessionWithTranscript(on, jsonl({ type: 'system', subtype: 'compact_boundary', isSidechain: false }, request(1.5)))
+  sessionWithTranscript(on, jsonl(COMPACTION, request(1.5)))
   await $.session.start(START as any)
   const ui = await $.ui.mount(MODEL_ROW as any)
   expect(await cacheShown(ui)).toBe('3m left')
@@ -358,8 +366,7 @@ test('only the last 2 MiB of a long transcript is read', async ($, on) => {
 })
 
 test('the row shows the cache time in green, COLD in amber, and an Auto-rewarm switch that turns once, on, off', async ($, on) => {
-  sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
-  on('session.compact', (_: unknown, e: any) => ({ messages: e.messages }) as any)
+  const { addRows } = sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
   await $.session.start(START as any)
   const ui = await $.ui.mount(MODEL_ROW as any)
   const colorOf = async (text: string) => ((await ui.find({ type: 'Text', text } as any)) as any)?.props.color
@@ -372,8 +379,18 @@ test('the row shows the cache time in green, COLD in amber, and an Auto-rewarm s
     await ui.press({ key: 'rewarm' })
     expect(await switchLabel(label)).toBe(label === 'Auto-rewarm OFF')
   }
-  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'Summary.', toolUses: [] }] } as any)
+  addRows(COMPACTION)
+  await $.command.run({ command: 'compact', args: '' } as any)
   expect(await colorOf('COLD')).toBe(AMBER)
+  await ui.unmount()
+})
+
+test('a /compact that writes no compaction to the transcript leaves the cache time', async ($, on) => {
+  sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
+  await $.session.start(START as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  await $.command.run({ command: 'compact', args: '' } as any)
+  expect(await cacheShown(ui)).toBe('54m left')
   await ui.unmount()
 })
 

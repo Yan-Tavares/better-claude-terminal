@@ -180,11 +180,7 @@ These have no key any more: stop all agents, queue a message, show, hide or focu
 
 ### Windows notifications
 
-**Windows only.** A notification shows when Claude finishes a turn, with the start of its reply, and when Claude Code needs you, with its own message. The title names the chat and the project folder, for example "Main - my-project". The bell on the model row turns the notifications of this session off and on. A new session starts with your last choice.
-
-#### Limits
-
-- A notification shows at the end of every turn, also while you look at the terminal.
+**Windows only.** A notification shows when Claude Code needs you, with its own message, and about a minute after Claude finishes a turn, with the start of its reply. Claude Code sends them only when it judges that you are away, for example while the VS Code window is minimized. The title names the chat and the project folder, for example "Main - my-project". The bell on the model row turns the notifications of this session off and on. A new session starts with your last choice.
 
 ### When a part fails
 
@@ -242,8 +238,8 @@ claude plugin test .
 | `hooks/composer-keys.tsx` | Composer keys |
 | `hooks/compact-results.tsx` | Compact tool results |
 | `hooks/setup-keys.ts` | `/bct-setup-keys` and `/bct-remove-keys`, which add and remove the key settings in `~/.claude/keybindings.json` |
-| `hooks/windows-notify.ts` | Windows notifications: runs `hooks/windows-notify.ps1` when Claude finishes or needs you, and holds the bell that turns them off for a session |
-| `hooks/windows-notify.ps1` | Shows one Windows notification, with the chat's name, the project folder and the start of the message |
+| `hooks/windows-notify.ts` | The bell that turns the Windows notifications off for a session |
+| `hooks/windows-notify.ps1` | Shows one Windows notification, with the chat's name, the project folder and the start of the message. The command hook in `hooks/hooks.json` runs it for Claude Code's Notification event |
 | `hooks/windows.ts` | The check that keeps the notifications and the Alt+V toast to Windows |
 | `hooks/report-failure.ts` | The toast that names a part of the mod that failed |
 | `hooks/cli-only.ts` | The check at the start of every hook that keeps the mod to the `claude` command |

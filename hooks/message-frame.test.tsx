@@ -164,9 +164,9 @@ test('an agent the main conversation starts shows on the live line, one a subage
   await endTurn($)
 })
 
-test('a skill the engine expands for the model shows on the live line, once, with or without its plugin prefix', async ($, on) => {
-  passThrough(on, 'skill.prompt', 'turn.complete')
-  await $.skill.prompt({ skill: 'example:revise-code', text: 'x' } as any)
+test('a skill call shows on the live line, once, with or without its plugin prefix', async ($, on) => {
+  passThrough(on, 'tool.call', 'turn.complete')
+  await $.tool.call({ tool: 'Skill', skill: 'example:revise-code' } as any)
   expect(await liveCount($, 'example:revise-code')).toBe(1)
   const held = await mountGroup($, [toolCall('Skill', { skill: 'revise-code' })], { isActive: true })
   expect(await textCount(held, 'revise-code')).toBe(1)
@@ -176,8 +176,8 @@ test('a skill the engine expands for the model shows on the live line, once, wit
 })
 
 test('the end of the main turn clears the live line, the end of a subagent turn does not', async ($, on) => {
-  passThrough(on, 'skill.prompt', 'turn.complete')
-  await $.skill.prompt({ skill: 'example:sync-live', text: 'x' } as any)
+  passThrough(on, 'tool.call', 'turn.complete')
+  await $.tool.call({ tool: 'Skill', skill: 'example:sync-live' } as any)
   await endTurn($, 'a1')
   expect(await liveCount($, 'example:sync-live')).toBe(1)
   await endTurn($)
@@ -185,10 +185,10 @@ test('the end of the main turn clears the live line, the end of a subagent turn 
 })
 
 test('an older line that shows a call for the first time takes its pill off the live line', async ($, on) => {
-  passThrough(on, 'tool.call', 'skill.prompt', 'turn.complete')
+  passThrough(on, 'tool.call', 'turn.complete')
   await endTurn($)
   await $.tool.call({ tool: 'Agent', description: 'Survey', tool_use_id: 'agent-1' } as any)
-  await $.skill.prompt({ skill: 'example:sync', text: 'x' } as any)
+  await $.tool.call({ tool: 'Skill', skill: 'example:sync', tool_use_id: 'skill-1' } as any)
   const older = await mountGroup($, [toolCall('Agent', { description: 'Survey' }, {}, 'agent-1'), toolCall('Skill', { skill: 'example:sync' }, {}, 'skill-1')])
   await older.unmount()
   const live = await mountGroup($, [], { isActive: true })
@@ -199,9 +199,9 @@ test('an older line that shows a call for the first time takes its pill off the 
 })
 
 test('a Skill call drawn as its own row shows its pill under the row, not on the live line', async ($, on) => {
-  passThrough(on, 'skill.prompt', 'turn.complete')
+  passThrough(on, 'tool.call', 'turn.complete')
   await endTurn($)
-  await $.skill.prompt({ skill: 'example:execute-orchestrated-work', text: 'x' } as any)
+  await $.tool.call({ tool: 'Skill', skill: 'example:execute-orchestrated-work', tool_use_id: 'skill-3' } as any)
   const row = await mountRow($, 'skill-3', 'Skill', { skill: 'example:execute-orchestrated-work' })
   expect(await textCount(row, 'example:execute-orchestrated-work')).toBe(1)
   expect(await row.keepsBeneath()).toBe(true)
@@ -237,22 +237,11 @@ test('a row of another call, an unfolded row and a question round with no answer
   }
 })
 
-test('a Skill call drawn as its own row stays off the live line once the engine expands the skill', async ($, on) => {
-  passThrough(on, 'tool.call', 'skill.prompt', 'turn.complete')
-  await endTurn($)
-  await $.tool.call({ tool: 'Skill', skill: 'example:fix-tests', tool_use_id: 'skill-9' } as any)
-  await (await mountRow($, 'skill-9', 'Skill', { skill: 'example:fix-tests' })).unmount()
-  await $.skill.prompt({ skill: 'example:fix-tests', text: 'x' } as any)
-  expect(await liveCount($, 'example:fix-tests')).toBe(0)
-  await endTurn($)
-})
-
 test('a call whose own row is drawn before the call starts stays off the live line', async ($, on) => {
-  passThrough(on, 'tool.call', 'skill.prompt', 'turn.complete')
+  passThrough(on, 'tool.call', 'turn.complete')
   await endTurn($)
   await (await mountRow($, 'skill-10', 'Skill', { skill: 'example:fix-tests' })).unmount()
   await $.tool.call({ tool: 'Skill', skill: 'example:fix-tests', tool_use_id: 'skill-10' } as any)
-  await $.skill.prompt({ skill: 'example:fix-tests', text: 'x' } as any)
   expect(await liveCount($, 'example:fix-tests')).toBe(0)
   await endTurn($)
 })
@@ -272,11 +261,11 @@ test('the row that launches several agents at once takes their pills off the liv
 })
 
 test('an older line drawn again does not take a skill called a second time off the live line', async ($, on) => {
-  passThrough(on, 'skill.prompt', 'turn.complete')
+  passThrough(on, 'tool.call', 'turn.complete')
   await endTurn($)
   const calls = [toolCall('Skill', { skill: 'example:sync' }, {}, 'skill-2')]
   await (await mountGroup($, calls)).unmount()
-  await $.skill.prompt({ skill: 'example:sync', text: 'x' } as any)
+  await $.tool.call({ tool: 'Skill', skill: 'example:sync', tool_use_id: 'skill-5' } as any)
   await (await mountGroup($, calls)).unmount()
   expect(await liveCount($, 'example:sync')).toBe(1)
   await endTurn($)
