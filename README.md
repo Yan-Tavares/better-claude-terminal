@@ -39,9 +39,9 @@ However Claude launched their **Experimental Code Mode** and it was said that it
 
 ## Compatibility & Requirements
 
-**Windows terminals** (PowerShell and CMD) with Claude Terminal installed, callable via `claude`. Windows terminals within VS Code also have full compatibility. Features are fully disabled at Claude VS Code extension, desktop app and SDK by filtering via `CLAUDE_CODE_ENTRYPOINT`. 
+**Windows terminals** (PowerShell and CMD) with Claude Terminal installed, callable via `claude`. Windows terminals within VS Code also have full compatibility. Features are fully disabled at Claude VS Code extension, desktop app and SDK.
 
-**The fullscreen view is recommended** (`/tui fullscreen`) for complete functionality of the parts you click: compact results, agent rows, the Auto-rewarm switch, the notification bell, and Ctrl+X on a part of the message you selected. Clicks and mouse selections reach the mod only in that view. 
+**The fullscreen view is recommended** (`/tui fullscreen`) for complete functionality of the parts you click: compact results, agent rows, the Auto-rewarm switch, the notification bell, and Ctrl+X on a part of the message you selected.
 
 **Hardware acceleration is also recommended** for better reading of the usage bars. However, all features will still function without it.
 
@@ -58,7 +58,7 @@ However Claude launched their **Experimental Code Mode** and it was said that it
 
 2. For Ctrl+X, run `/bct-setup-keys` in Claude Code. It adds the mod's key settings to `~/.claude/keybindings.json`, turns Ctrl+V back on where that file switches it off, keeps your other settings, and saves the old file as `keybindings.json.bak`. Until you run it, each session start shows a short reminder.
 
-3. Restart Claude Code. It reads `keybindings.json` only when it starts.
+3. Restart Claude Code.
 
 ## Features
 
@@ -97,22 +97,21 @@ Your message, the skills and agents Claude calls, your answers to its questions,
 
 #### Limits
 
-- Claude Code draws two rows with code a mod cannot change, so they keep their normal look: the line that repeats a command you ran (`❯ /reload-plugins`), and the copy of your message pinned at the top in fullscreen view.
+- Two rows keep their normal look: the line that repeats a command you ran (`❯ /reload-plugins`), and the copy of your message pinned at the top in fullscreen view.
 - Claude's replies lose the `●` dot at their start and the faint "summary" mark.
-- When Claude starts several agents in one reply, Claude Code draws them as one row ("2 background agents launched") that a mod cannot add pills to. That row names each agent itself.
+- When Claude starts several agents in one reply, they show as one row ("2 background agents launched"), without pills.
 
 ### Compact results
 
 Fullscreen view only (`/tui fullscreen`). Each tool call shows its command and one dim line, such as `⎿ ▸ 21 lines`, in place of its result. Click the line to open the full command and result. Click again to close them.
 
-In the fullscreen view, Claude Code itself folds each shell command, file read and search into one summary line, such as `Ran 1 shell command`. The mod's line shows on the rows that Claude Code keeps: edits, agent and skill calls, and the commands inside a REPL script.
+The line shows on edits, agent and skill calls, and the commands inside a REPL script. Shell commands, file reads and searches keep Claude Code's own summary line, such as `Ran 1 shell command` or `Read 3 files`.
 
 - A failed call keeps its error on screen.
 - Ctrl+O and `--verbose` show every result in full.
 
 #### Limits
 
-- Calls that Claude Code folds into one count line ("Read 3 files") keep that line.
 - A plugin reload closes every opened result.
 
 ### Model status
@@ -129,7 +128,7 @@ Opus 5.5 · high · Cache 54m left · Auto-rewarm OFF                    🕭 ON
 ```
 
 - **Agents:** click an agent to see its transcript in the main view. Click the model row to go back. The tree replaces Claude Code's own agent list, and "↓ to manage" still opens that list.
-- **Long trees:** the tree takes at most 10 rows. A longer tree shows 9 agents, with "▲ n more" and "▼ n more" under them. Click those to move a page up or down. The mouse wheel does not scroll the tree: Claude Code sends the wheel to a mod only in a side pane or the band above the composer.
+- **Long trees:** the tree takes at most 10 rows. A longer tree shows 9 agents, with "▲ n more" and "▼ n more" under them. Click those to move a page up or down.
 - **Cache:** the time before the prompt cache goes cold, counted from the main conversation's last request. "COLD" means the next message writes the cache again, which costs more than a read. A compaction also makes the cache cold.
 - **Auto-rewarm:** a click moves it to the next mode: OFF, ONCE, ON. While it is ONCE or ON and no turn runs, the mod sends Claude a short prompt before the cache goes cold: 5 minutes before for a 1-hour cache, 1 minute before for a 5-minute cache. ONCE sends one prompt, then turns OFF. Each prompt costs a cache read and a one-word reply, and stays in the conversation. A cache that is already cold gets no prompt. Each new session starts with OFF.
 - **Bell:** see [Windows notifications](#windows-notifications).
@@ -148,7 +147,7 @@ On track with 5H and W limits.
 
 #### Limits
 
-- A mod cannot ask Claude Code for the effort level. A level you type, such as `/effort high`, shows at once. A change with Shift+Up, Shift+Down or the `/effort` picker shows with the next request. In a new session, the effort shows after your first message.
+- A level you type, such as `/effort high`, shows at once. A change with Shift+Up, Shift+Down or the `/effort` picker shows with the next request. In a new session, the effort shows after your first message.
 
 ### Composer keys
 
@@ -162,11 +161,11 @@ On track with 5H and W limits.
 
 In an empty composer, Ctrl+A and Ctrl+U keep their normal action.
 
-The mod learns the selected text, but not where it lies. So a selected text that is in the message more than once is not cut, and a toast asks for a longer part. Part of a run such as `aaaaaa` is still cut, because a cut at any place there leaves the same message. A selection made before your last key in the composer is old, and Ctrl+X cuts the whole message. If you select the same text again after you type, that selection also counts as old.
+A selected text that is in the message more than once is not cut, and a toast asks for a longer part. Part of a run such as `aaaaaa` is still cut. A selection made before your last key in the composer is old, and Ctrl+X cuts the whole message. If you select the same text again after you type, that selection also counts as old.
 
 #### Ctrl+X
 
-The composer never passes Ctrl+X to a mod. So `/bct-setup-keys` gives Ctrl+X to a hidden button of the mod, and switches off Claude Code's own shortcuts that start with Ctrl+X. These keep another key:
+`/bct-setup-keys` switches off Claude Code's own shortcuts that start with Ctrl+X. These keep another key:
 
 | Action | Other key |
 | --- | --- |
@@ -184,11 +183,10 @@ These have no key any more: stop all agents, queue a message, show, hide or focu
 #### Limits
 
 - A notification shows at the end of every turn, also while you look at the terminal.
-- Windows hides notifications while Focus or Do Not Disturb is on.
 
 ### When a part fails
 
-Claude Code skips a hook that fails and goes on without it. The mod then shows one toast per part, with the reason, for example `better-claude-terminal: the model row failed (...). Claude Code went on without it.`
+When a part of the mod fails, a toast names it with the reason, for example `better-claude-terminal: the model row failed (...). Claude Code went on without it.`
 
 ## Update
 
@@ -220,7 +218,7 @@ claude plugin install better-claude-terminal@better-claude-terminal
 
 If you installed the mod from GitHub first, run `claude plugin marketplace remove better-claude-terminal` before the second command.
 
-Claude Code reads a marketplace that is a local folder from that folder itself. So after a change, run `/reload-plugins` in Claude Code: no new version and no reinstall are needed. A change to `keybindings.json` also needs `/bct-setup-keys` and a restart.
+After a change, run `/reload-plugins` in Claude Code. A change to `keybindings.json` also needs `/bct-setup-keys` and a restart.
 
 ### Test
 
