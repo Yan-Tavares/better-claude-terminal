@@ -13,6 +13,7 @@ const COMPOSER = { origin: { kind: 'composer' }, inputText: '' } as const
 const COPY_FAILED = { isCopied: false, reason: 'no-clipboard' } as const
 const NOT_COPIED_TOAST = 'The message was not copied (no-clipboard).'
 const CUT_TOAST = 'Message cut to the clipboard.'
+const CUT_SELECTION_TOAST = 'Selection cut to the clipboard.'
 const FOOTER = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'SessionMode' } as const
 
 const CTRL_A = { key: 'a', ctrl: true }
@@ -171,8 +172,6 @@ test('the cut button keeps the text and toasts the reason when the copy fails', 
   expect(seen.toasts).toEqual([NOT_COPIED_TOAST])
   await ui.unmount()
 })
-
-const CUT_SELECTION_TOAST = 'Selection cut to the clipboard.'
 
 // Answers the mouse selection; set `selection.text` to change it, undefined for none.
 function selects(on: any, text?: string) {

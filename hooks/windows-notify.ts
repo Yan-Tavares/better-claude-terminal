@@ -3,44 +3,37 @@ import { isCliSession } from './cli-only'
 import { reportFailure } from './report-failure'
 import { isWindows } from './windows'
 
-// The Windows notifications part of better-claude-terminal. When Claude finishes a turn
-// (classic.Stop) or Claude Code needs the person (classic.Notification), the mod runs
-// windows-notify.ps1, which shows a Windows notification. Off Windows it does nothing.
-// The bell at the right end of the model row (model-status.tsx) turns the notifications of
-// this session off and on. The last choice is also the start value of each new session.
+// Shows a Windows notification when Claude finishes (classic.Stop) or needs the person
+// (classic.Notification). The bell on the model row switches the notifications of a session.
 
-const notificationsOn = atom({ plugin: 'better-claude-terminal', key: 'notificationsOn' } as const, true)
-// The last choice, kept across sessions.
-const DEFAULT_KEY = 'notificationsOn'
+const NOTIFICATIONS_ON_KEY = { plugin: 'better-claude-terminal', key: 'notificationsOn' } as const
+const notificationsOn = atom(NOTIFICATIONS_ON_KEY, true)
+// The $.store key of the last choice, which a new session starts with.
+const STORE_KEY = 'notificationsOn'
 const SCRIPT = 'hooks/windows-notify.ps1'
 const NOTIFY_TIMEOUT_MS = 15_000
 // The text when the hook input holds none.
 const FINISHED_TEXT = 'Claude finished.'
 const NEEDS_YOU_TEXT = 'Claude Code needs you.'
 
-// Whether this session shows notifications; read while the model row draws.
 export function readNotificationsOn($: EngineInterface): Promise<boolean> {
   return read($, notificationsOn)
 }
 
-// Runs at each session start, called by register.tsx. A new session takes the last choice;
-// a plugin reload keeps the session's own value.
+// A new session takes the last choice. A plugin reload keeps the value of the session.
 export async function startNotifySwitch($: EngineInterface) {
-  const held = await $.state.get({ plugin: 'better-claude-terminal', key: 'notificationsOn' })
+  const held = await $.state.get(NOTIFICATIONS_ON_KEY)
   if (held.value !== undefined) return
-  const isOn = (await $.store.get(DEFAULT_KEY)) !== false
+  const isOn = (await $.store.get(STORE_KEY)) !== false
   await update($, notificationsOn, () => isOn)
 }
 
-// The bell's press: turns this session's notifications over and keeps the choice for new
-// sessions.
 export async function toggleNotifications($: EngineInterface) {
   const isOn = await update($, notificationsOn, now => !now)
-  await $.store.set(DEFAULT_KEY, isOn)
+  await $.store.set(STORE_KEY, isOn)
 }
 
-// Shows a notification for the classic hook input `e`. The script reads `e` from stdin for
-// the chat's name, the project folder and the text, and shows `text` when `e` has none.
+// The script reads the hook input `e` from stdin. It shows `text` when `e` holds none.
 async function notify($: EngineInterface, e: object, text: string) {
   if (!(await isWindows($)) || !(await read($, notificationsOn))) return
   const argv = ['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', `${$.plugin.root}/${SCRIPT}`, '-Text', text]

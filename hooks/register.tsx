@@ -9,22 +9,11 @@ import { register as registerSetupKeys, startSetupKeys } from './setup-keys'
 import { isCliSession } from './cli-only'
 import { reportFailure } from './report-failure'
 
-// better-claude-terminal: one mod for a cleaner Claude Code terminal. Each part is a file of
-// its own:
-// - message-frame.tsx frames your messages, colours replies with the /color session colour,
-//   and shows the skills, agents and question answers under the tool line;
-// - compact-results.tsx hides each tool result, and the full command, behind a line a
-//   click opens, in the fullscreen view;
-// - model-status.tsx shows the model, effort, cache time and working agents under the
-//   composer, and the plan limits and context meter above it;
-// - composer-keys.tsx gives the composer Windows-style keys;
-// - setup-keys.ts adds and removes the optional key settings Ctrl+X needs, through
-//   /bct-setup-keys and /bct-remove-keys;
-// - windows-notify.ts shows a Windows notification through windows-notify.ps1 when Claude
-//   finishes or needs you, and holds the bell that turns them off for a session.
+// The module hooks.json loads. It hooks session.start and turn.complete once for all parts,
+// then calls the register of each part.
 export const register: Register = (on, options) => {
-  // A plugin hooks an event with no matcher only once, so the parts' session start and turn
-  // end are here.
+  // A plugin can hook an event with no matcher only once, so the session start and turn end of all
+  // parts are here.
   on('session.start', async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
     const result = await next(e)

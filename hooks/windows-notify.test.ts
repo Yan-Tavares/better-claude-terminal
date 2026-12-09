@@ -4,8 +4,7 @@ import { test } from './testing'
 
 type Run = { argv: string[]; stdin?: string }
 
-// Stands for the engine on the given platform, with no settings hook beneath the mod, and
-// records each PowerShell run.
+// Mocks the engine on the given platform and records each PowerShell run.
 function engineOn(on: any, platform: string): Run[] {
   const runs: Run[] = []
   on('classic.Stop', () => ({}) as any)

@@ -1,15 +1,12 @@
 import type { EngineInterface, HookFailure } from 'claude-code'
 
-// Claude Code skips a hook that fails, so a part of the mod could stop working with no sign.
-// Each hook of the mod calls reportFailure from its `.catch` handler (the engine takes only a
-// function literal there): it tells the person in a toast, once per part and session, and
-// lets the event go on as if the hook had passed it on.
-// There `next(e)` replays what the hook's own call to `next` settled to, or runs what is
-// beneath when the hook failed before it called `next`.
+// Claude Code skips a hook that fails, so a part could stop with no sign. Each hook calls
+// reportFailure from its `.catch` handler. It shows a toast once per part and session.
+// Then `next(e)` replays what the hook's own `next` settled to, or runs what is beneath when the
+// hook failed before it called `next`.
 const reported = new Set<string>()
 const DETAIL_CHARS = 120
 
-// Why the hook failed, in a few words.
 export function failureText(error: HookFailure): string {
   if (error.kind === 'timeout') return 'it took too long'
   const message = error.message?.trim() || 'an error'

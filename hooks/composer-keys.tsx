@@ -1,66 +1,55 @@
-import type { EngineInterface, On, PromptBox, PromptEditInput, PromptEditResult, Register, UiCopyArgs } from 'claude-code'
+import type { ClientKeyEvent, EngineInterface, On, PromptBox, PromptEditInput, PromptEditResult, Register, UiCopyArgs } from 'claude-code'
 import { isCliSession } from './cli-only'
 import { reportFailure } from './report-failure'
 import { isWindows } from './windows'
 
-// The composer keys part of better-claude-terminal: Windows-style keys for Claude Code's
-// terminal composer, which has no selection of its own.
-// Ctrl+A selects the whole message: it highlights it until the next key, and copies nothing.
-// Backspace or Delete right after Ctrl+A deletes the highlighted message.
-// Ctrl+U cuts the whole message: copies it, then empties the composer.
-// A paste that arrives empty while the clipboard holds a picture shows a toast that points to
-// Alt+V, Claude Code's own picture paste (Windows only). Ctrl+V itself stays with Claude Code.
-// Ctrl+X cuts through a hidden button in the composer's footer: the part of the message selected
-// with the mouse (fullscreen view), or else the whole message. The composer never passes Ctrl+X
-// to a mod, so /bct-setup-keys links Ctrl+X in keybindings.json to the engine action CUT_ACTION,
-// and the button takes that action's key (see README.md).
-// In an empty composer Ctrl+A and Ctrl+U pass on, so Claude Code's own use of them still works.
+// Windows-style keys for the composer of Claude Code's terminal, which has no selection of its own:
+// Ctrl+A, Backspace or Delete after it, Ctrl+U, Ctrl+X, and an Alt+V toast for a picture paste.
 
-// An engine action with no handler while the composer has the keys; only the diff panel
-// handles it, so Ctrl+X cycles the diff base there instead of cutting.
+// The composer never passes Ctrl+X to a mod. /bct-setup-keys binds Ctrl+X in keybindings.json to
+// this engine action, and the hidden cut button takes the key of the action. Only the diff panel
+// handles the action too, so there Ctrl+X cycles the diff base instead of cutting.
 const CUT_ACTION = 'app:cycleDiffBase'
 
 const CUT_TOAST = 'Message cut to the clipboard.'
-
 const CUT_SELECTION_TOAST = 'Selection cut to the clipboard.'
-
 const REPEATED_SELECTION_TOAST = 'Selected text occurs more than once. Select a longer part.'
-
 const PICTURE_TOAST = 'Press Alt+V to paste the picture on the clipboard.'
 
 const POWERSHELL_TIMEOUT_MS = 10_000
 
-// Copies to the clipboard. When the copy fails, toasts the reason and answers false.
 async function copyOrToast($: EngineInterface, args: UiCopyArgs, what = 'message'): Promise<boolean> {
   const copied = await $.ui.copy(args)
   if (!copied.isCopied) $.ui.toast(`The ${what} was not copied (${copied.reason}).`)
   return copied.isCopied
 }
 
-// The text the person last selected with the mouse, as the engine answers it; undefined with
-// none, and outside the fullscreen view.
+// Undefined with no selection, and outside the fullscreen view.
 async function mouseSelection($: EngineInterface): Promise<string | undefined> {
   const selection = await $.ui.selection().catch(() => undefined)
   return selection?.text || undefined
 }
 
-// The engine keeps answering the last mouse selection after a key takes its highlight down. So
-// the selection it answered at the person's last edit, or at the last cut, is an old one, and
-// Ctrl+X does not cut it.
+// The engine keeps answering the last mouse selection after a key takes its highlight down.
+// So the selection seen at the last edit or at the last cut is old, and Ctrl+X does not cut it.
 let oldSelection: string | undefined
 
-// A selection in the composer holds its rows as drawn: the prompt mark before the first row, two
-// spaces before each row under it, and a long line broken where it wraps. So the selected rows
-// match the draft with any white space where one row ends and the next begins.
+// A selection in the composer holds its rows as drawn: the prompt mark before the first row,
+// two spaces before each row under it, and a long line broken where it wraps. So the selected
+// rows match the draft with any white space where one row ends and the next begins.
 const PROMPT_MARK = /^❯ ?/
 const ROW_INDENT = '  '
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+function leadingBlanks(text: string): string {
+  return text.match(/^[ \t]*/)![0]
+}
+
 function selectionPattern(selected: string): RegExp {
-  const rows = selected.replace(/\r\n/g, '\n').split('\n')
-  const first = rows[0].replace(PROMPT_MARK, '')
-  const lead = first.match(/^[ \t]*/)![0]
-  const parts = [first.slice(lead.length), ...rows.slice(1).map(row => (row.startsWith(ROW_INDENT) ? row.slice(ROW_INDENT.length) : row))]
+  const [firstRow = '', ...otherRows] = selected.replace(/\r\n/g, '\n').split('\n')
+  const first = firstRow.replace(PROMPT_MARK, '')
+  const lead = leadingBlanks(first)
+  const parts = [first.slice(lead.length), ...otherRows.map(row => (row.startsWith(ROW_INDENT) ? row.slice(ROW_INDENT.length) : row))]
   // Selected white space before the text is white space in the draft, or the indent of a row.
   return new RegExp((lead ? '(?:[ \\t]+|(?<=^|\\n))' : '') + parts.map(escapeRegExp).join('\\s*'), 'g')
 }
@@ -75,8 +64,8 @@ function cutsAlike(draft: string, a: Span, b: Span): boolean {
 }
 
 // The span of the draft that the selected text covers. The engine gives the text and not where it
-// lies, so a text that is in the draft more than once answers 'repeated', unless a cut of any
-// copy leaves the same message. A text that is not there (a selection in the transcript)
+// lies. So a text that is in the draft more than once answers 'repeated', unless a cut of any
+// copy leaves the same message. A text that is not in the draft (a selection in the transcript)
 // answers undefined.
 export function selectedSpan(draft: string, selected: string): Span | 'repeated' | undefined {
   if (selected.trim() === '') return undefined
@@ -89,14 +78,11 @@ export function selectedSpan(draft: string, selected: string): Span | 'repeated'
     first ??= span
     previous = span
     // The next copy can overlap this one, but starts past the white space before its text.
-    pattern.lastIndex = found.index + found[0].match(/^[ \t]*/)![0].length + 1
+    pattern.lastIndex = found.index + leadingBlanks(found[0]).length + 1
   }
   return first
 }
 
-// Ctrl+X: cuts the part of the message selected with the mouse since the last edit, or else the
-// whole message. A selected text that is in the message more than once is not cut: a toast asks
-// for a longer part. When the copy fails, the text stays.
 async function cutFromComposer($: EngineInterface, box: PromptBox, surface: UiCopyArgs['surface']) {
   const selected = await mouseSelection($)
   const span = selected !== undefined && selected !== oldSelection ? selectedSpan(box.text, selected) : undefined
@@ -116,9 +102,8 @@ async function cutFromComposer($: EngineInterface, box: PromptBox, surface: UiCo
   $.ui.toast(CUT_TOAST)
 }
 
-// The cut button sits in the composer's footer, hidden: it draws nothing and takes no room,
-// but stays mounted, so Ctrl+X still presses it. The footer's mode labels, and what other
-// mods draw there, are drawn as before (next(e)).
+// The cut button is hidden: it draws nothing and takes no room, but it stays mounted, so Ctrl+X
+// still presses it. The footer is drawn as before (next(e)).
 function registerCutButton(on: On) {
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
@@ -144,15 +129,15 @@ function registerCutButton(on: On) {
   }).catch(($, e, next) => reportFailure($, e, next, 'the Ctrl+X cut button'))
 }
 
-// Whether the clipboard holds a picture, asked through PowerShell (Windows only). The script
-// writes PICTURE_MARK when it does, and nothing when it does not.
+// The PowerShell script writes PICTURE_MARK when the clipboard holds a picture, and nothing when
+// it does not.
 const PICTURE_MARK = 'PICTURE'
 const ASK_CLIPBOARD_PICTURE = [
   'Add-Type -AssemblyName System.Windows.Forms',
   `if ([System.Windows.Forms.Clipboard]::ContainsImage()) { [Console]::Out.Write('${PICTURE_MARK}') }`,
 ].join('\n')
 
-// False also when this is not Windows, or when PowerShell fails.
+// False when the clipboard holds no picture, when this is not Windows, or when PowerShell fails.
 async function clipboardHoldsPicture($: EngineInterface): Promise<boolean> {
   try {
     if (!(await isWindows($))) return false
@@ -163,7 +148,6 @@ async function clipboardHoldsPicture($: EngineInterface): Promise<boolean> {
   }
 }
 
-// Ctrl+A: the message stays as it is and is drawn as selected.
 function highlightMessage(e: PromptEditInput): PromptEditResult {
   return {
     text: e.text,
@@ -172,45 +156,61 @@ function highlightMessage(e: PromptEditInput): PromptEditResult {
   }
 }
 
-// Ctrl+U: copies the message, then empties the composer. When the copy fails, the text stays.
 async function cutMessage($: EngineInterface, e: PromptEditInput): Promise<PromptEditResult> {
   if (!(await copyOrToast($, { text: e.text }))) return { text: e.text, cursor: e.cursor }
   $.ui.toast(CUT_TOAST)
   return { text: '', cursor: 0 }
 }
 
-// The message Ctrl+A highlighted, until the next edit of the composer.
+// The message that Ctrl+A highlighted. Any edit of the composer ends the highlight.
 let highlighted: string | null = null
 
-async function handleEdit($: EngineInterface, e: PromptEditInput, next: (e: PromptEditInput) => Promise<PromptEditResult>): Promise<PromptEditResult> {
-  if (!(await isCliSession($))) return next(e)
-  const key = e.key
-  // A click in the composer moves the cursor with no key; any other edit makes the selection old.
-  if (key || e.inputText !== '' || e.start !== e.end) oldSelection = await mouseSelection($)
-  // A terminal that pastes on Ctrl+V itself pastes nothing when the clipboard holds only a
-  // picture: the composer sees an empty paste. A mod cannot attach a picture, so the toast
-  // points to Alt+V, which Claude Code reads as a key and answers with its own picture paste.
-  if (!key && e.inputText === '' && e.start === e.end && (await clipboardHoldsPicture($))) {
-    $.ui.toast(PICTURE_TOAST)
-  }
-  const wasHighlighted = highlighted === e.text
-  highlighted = null
-  if (!key) return next(e)
+// An edit with no key, no text and no replaced span: a click that moves the cursor, or an empty paste.
+function isBareEdit(e: PromptEditInput): boolean {
+  return !e.key && e.inputText === '' && e.start === e.end
+}
 
-  const isDeleteKey = key.key === 'backspace' || key.key === 'delete'
-  if (wasHighlighted && isDeleteKey && !key.ctrl && !key.meta) return { text: '', cursor: 0 }
+// Backspace or Delete, with no Ctrl or Meta.
+function isPlainDelete(key: ClientKeyEvent): boolean {
+  return (key.key === 'backspace' || key.key === 'delete') && !key.ctrl && !key.meta
+}
 
-  const isCtrlOnly = key.ctrl === true && !key.meta && !key.shift
-  if (!isCtrlOnly) return next(e)
+function isCtrlOnly(key: ClientKeyEvent): boolean {
+  return key.ctrl === true && !key.meta && !key.shift
+}
 
-  if (e.text === '') return next(e)
+// The edit that a Windows-style key makes; undefined for any other key, so the edit passes on.
+async function composerKeyEdit($: EngineInterface, e: PromptEditInput, key: ClientKeyEvent, wasHighlighted: boolean): Promise<PromptEditResult | undefined> {
+  if (wasHighlighted && isPlainDelete(key)) return { text: '', cursor: 0 }
+  if (!isCtrlOnly(key)) return undefined
+  // In an empty composer Ctrl+A and Ctrl+U pass on, so Claude Code's own use of them still works.
+  if (e.text === '') return undefined
   const letter = key.key.toLowerCase()
   if (letter === 'a') {
     highlighted = e.text
     return highlightMessage(e)
   }
   if (letter === 'u') return cutMessage($, e)
-  return next(e)
+  return undefined
+}
+
+async function handleEdit($: EngineInterface, e: PromptEditInput, next: (e: PromptEditInput) => Promise<PromptEditResult>): Promise<PromptEditResult> {
+  if (!(await isCliSession($))) return next(e)
+  // Any edit but a click or an empty paste makes the mouse selection old.
+  if (!isBareEdit(e)) {
+    oldSelection = await mouseSelection($)
+  } else if (await clipboardHoldsPicture($)) {
+    // A terminal that pastes on Ctrl+V itself pastes nothing when the clipboard holds only a
+    // picture: the composer sees an empty paste. A mod cannot attach a picture, so the toast
+    // points to Alt+V, which Claude Code reads as a key and answers with its own picture paste.
+    $.ui.toast(PICTURE_TOAST)
+  }
+
+  const wasHighlighted = highlighted === e.text
+  highlighted = null
+  const { key } = e
+  if (!key) return next(e)
+  return (await composerKeyEdit($, e, key, wasHighlighted)) ?? next(e)
 }
 
 export const register: Register = on => {

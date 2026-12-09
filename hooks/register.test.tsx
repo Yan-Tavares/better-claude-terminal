@@ -56,7 +56,6 @@ function transcriptOf(...rows: object[]) {
   return [request, ...rows].map(row => JSON.stringify(row)).join('\n')
 }
 
-// Stands for the engine at a session start whose transcript is the given text.
 function engineWithTranscript(on: any, transcript: string) {
   engineRows(on)
   on('clock.every', () => ({ value: undefined }) as any)

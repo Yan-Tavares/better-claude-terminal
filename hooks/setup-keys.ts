@@ -2,12 +2,9 @@ import type { EngineInterface, On, Register } from 'claude-code'
 import { isCliSession } from './cli-only'
 import { failureText } from './report-failure'
 
-// The key setup part of better-claude-terminal. Ctrl+X is optional. It needs lines in the
-// person's ~/.claude/keybindings.json, which a mod cannot change by itself. /bct-setup-keys adds
-// the lines of the mod's own keybindings.json to that file and keeps the person's other lines.
-// It also turns back on a key the mod relies on when the file switches it off (KEPT_ON).
-// /bct-remove-keys takes the mod's lines out again. Both save the old file as
-// keybindings.json.bak. Claude Code reads the file only when it starts.
+// The commands /bct-setup-keys and /bct-remove-keys. A mod cannot change the person's
+// ~/.claude/keybindings.json by itself, so these commands merge the mod's own keybindings.json
+// into it and take it out again. Both save the old file as keybindings.json.bak.
 
 const SETUP_COMMAND = 'bct-setup-keys'
 const REMOVE_COMMAND = 'bct-remove-keys'
@@ -16,52 +13,68 @@ const KEYBINDINGS_SCHEMA = 'https://www.schemastore.org/claude-code-keybindings.
 
 type Block = { context: string; bindings: Record<string, string | null> }
 type KeyFile = { bindings?: Block[]; [field: string]: unknown }
+type Key = { context: string; chord: string }
 
 // Keys that must keep Claude Code's own action. A `null` line switches a key off. With Ctrl+V
-// off, nothing pastes in a terminal that passes Ctrl+V on as a key, such as the VS Code
-// terminal.
-type Key = { context: string; chord: string }
-export const KEPT_ON: Key[] = [{ context: 'Chat', chord: 'ctrl+v' }]
+// off, nothing pastes in a terminal that passes Ctrl+V on as a key, such as the VS Code terminal.
+const KEPT_ON: Key[] = [{ context: 'Chat', chord: 'ctrl+v' }]
 
-// The person's lines in one context.
+// How a key is named in the answers, as "Chat ctrl+x tab".
+const keyName = (context: string, chord: string) => `${context} ${chord}`
+
 function ownBindings(personFile: KeyFile | undefined, context: string): Record<string, string | null> {
   return personFile?.bindings?.find(block => block.context === context)?.bindings ?? {}
 }
 
-// The needed lines the person's file lacks or binds to another action, as "Chat ctrl+x tab".
+// The needed lines the person's file lacks or binds to another action.
 export function missingKeys(personFile: KeyFile | undefined, required: Block[]): string[] {
   return required.flatMap(({ context, bindings }) => {
     const own = ownBindings(personFile, context)
-    return Object.entries(bindings).filter(([chord, action]) => own[chord] !== action).map(([chord]) => `${context} ${chord}`)
+    return Object.entries(bindings).filter(([chord, action]) => own[chord] !== action).map(([chord]) => keyName(context, chord))
   })
 }
 
-// The kept keys the person's file switches off, as "Chat ctrl+v".
-export function switchedOffKeys(personFile: KeyFile | undefined, keptOn: Key[] = KEPT_ON): string[] {
-  return keptOn.filter(({ context, chord }) => ownBindings(personFile, context)[chord] === null).map(({ context, chord }) => `${context} ${chord}`)
+// The kept keys that the person's file switches off.
+export function switchedOffKeys(personFile: KeyFile | undefined): string[] {
+  return KEPT_ON.filter(({ context, chord }) => ownBindings(personFile, context)[chord] === null).map(({ context, chord }) => keyName(context, chord))
+}
+
+function findOrAddBlock(blocks: Block[], context: string): Block {
+  let block = blocks.find(own => own.context === context)
+  if (!block) {
+    block = { context, bindings: {} }
+    blocks.push(block)
+  }
+  return block
+}
+
+// Sets the needed lines in `blocks`. Returns the chords that the person had bound to another action.
+function addRequiredLines(blocks: Block[], required: Block[]): string[] {
+  const replaced: string[] = []
+  for (const { context, bindings } of required) {
+    const block = findOrAddBlock(blocks, context)
+    for (const [chord, action] of Object.entries(bindings)) {
+      if (chord in block.bindings && block.bindings[chord] !== action) replaced.push(keyName(context, chord))
+      block.bindings[chord] = action
+    }
+  }
+  return replaced
+}
+
+function dropSwitchedOffLines(blocks: Block[]) {
+  for (const { context, chord } of KEPT_ON) {
+    const block = blocks.find(own => own.context === context)
+    if (block?.bindings[chord] === null) delete block.bindings[chord]
+  }
 }
 
 // The person's file with the needed lines added and the lines that switch a kept key off taken
 // out. A chord the person bound to another action is set to the mod's, and named in `replaced`.
-export function mergeKeys(personFile: KeyFile | undefined, required: Block[], keptOn: Key[] = KEPT_ON): { file: KeyFile; replaced: string[] } {
+export function mergeKeys(personFile: KeyFile | undefined, required: Block[]): { file: KeyFile; replaced: string[] } {
   const file: KeyFile = personFile ?? { $schema: KEYBINDINGS_SCHEMA }
   const blocks = (file.bindings ?? []).map(block => ({ ...block, bindings: { ...block.bindings } }))
-  const replaced: string[] = []
-  for (const { context, bindings } of required) {
-    let block = blocks.find(own => own.context === context)
-    if (!block) {
-      block = { context, bindings: {} }
-      blocks.push(block)
-    }
-    for (const [chord, action] of Object.entries(bindings)) {
-      if (chord in block.bindings && block.bindings[chord] !== action) replaced.push(`${context} ${chord}`)
-      block.bindings[chord] = action
-    }
-  }
-  for (const { context, chord } of keptOn) {
-    const block = blocks.find(own => own.context === context)
-    if (block?.bindings[chord] === null) delete block.bindings[chord]
-  }
+  const replaced = addRequiredLines(blocks, required)
+  dropSwitchedOffLines(blocks)
   return { file: { ...file, bindings: blocks }, replaced }
 }
 
@@ -75,7 +88,7 @@ export function removeKeys(personFile: KeyFile | undefined, required: Block[]): 
     for (const [chord, action] of Object.entries(modLines)) {
       if (own[chord] !== action) continue
       delete own[chord]
-      removed.push(`${block.context} ${chord}`)
+      removed.push(keyName(block.context, chord))
     }
     const emptied = Object.keys(own).length === 0 && Object.keys(block.bindings).length > 0
     return emptied ? [] : [{ ...block, bindings: own }]
@@ -83,7 +96,7 @@ export function removeKeys(personFile: KeyFile | undefined, required: Block[]): 
   return { file: { ...personFile, bindings: blocks }, removed }
 }
 
-// CLAUDE_CONFIG_DIR is the settings folder itself; the home folder holds it as .claude.
+// CLAUDE_CONFIG_DIR is the settings folder itself. The home folder holds it as .claude.
 async function keyFilePath($: EngineInterface): Promise<string | undefined> {
   const claudeConfigDir = await $.env.get('CLAUDE_CONFIG_DIR')
   const configDir = claudeConfigDir ?? (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
@@ -93,7 +106,7 @@ async function keyFilePath($: EngineInterface): Promise<string | undefined> {
 
 type KeyState = { path: string; personFile?: KeyFile; required: Block[]; missing: string[]; switchedOff: string[] }
 
-// Reads both files. Throws when the person's file is not valid JSON.
+// Throws when the person's file is not valid JSON.
 async function readKeyState($: EngineInterface): Promise<KeyState | undefined> {
   const path = await keyFilePath($)
   if (!path) return undefined
@@ -112,7 +125,7 @@ async function keyStateFor($: EngineInterface, command: string): Promise<KeyStat
   }
 }
 
-// Saves the person's old file, when there is one, as keybindings.json.bak, then writes the new one.
+// Saves the person's old file as keybindings.json.bak, when there is one. Then writes the new file.
 async function writeKeyFile($: EngineInterface, state: KeyState, file: KeyFile) {
   if (state.personFile) await $.fs.write(`${state.path}.bak`, await $.fs.read(state.path))
   await $.fs.write(state.path, JSON.stringify(file, null, 2) + '\n')
@@ -143,11 +156,10 @@ async function removeModKeys($: EngineInterface): Promise<string> {
   await writeKeyFile($, state, file)
   return (
     `Removed ${keySettings(removed.length)} from ${state.path}. The old file is saved next to it as keybindings.json.bak. ` +
-    "Restart Claude Code to get its own Ctrl+X shortcuts back."
+    'Restart Claude Code to get its own Ctrl+X shortcuts back.'
   )
 }
 
-// Called at each session start by register.tsx.
 export async function startSetupKeys($: EngineInterface) {
   await $.command.register({ name: SETUP_COMMAND, description: "Turn on Ctrl+X of better-claude-terminal; switches off Claude Code's own Ctrl+X shortcuts" })
   await $.command.register({ name: REMOVE_COMMAND, description: "Turn off Ctrl+X of better-claude-terminal; gives Claude Code its own Ctrl+X shortcuts back" })
@@ -157,7 +169,7 @@ async function runKeyCommand($: EngineInterface, command: string): Promise<strin
   return command === REMOVE_COMMAND ? removeModKeys($) : setUpKeys($)
 }
 
-// Answers a command of this part in the terminal; other surfaces get the engine's own answer.
+// Outside the claude command the hook passes the event on, so the engine answers.
 function onKeyCommand(on: On, command: string) {
   on('command.run', { command }, async ($, e, next) => ((await isCliSession($)) ? { text: await runKeyCommand($, command) } : next(e))).catch(
     ($, e, next) => ({ text: `/${command} failed (${failureText(next.error)}). Your keybindings.json may be unchanged.` }),

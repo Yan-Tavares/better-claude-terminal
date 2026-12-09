@@ -4,7 +4,6 @@ import { mergeKeys, missingKeys, removeKeys, switchedOffKeys } from './setup-key
 type Block = { context: string; bindings: Record<string, string | null> }
 const MOD: { bindings: Block[] } = { bindings: [{ context: 'Global', bindings: { 'ctrl+x': 'app:cycleDiffBase' } }, { context: 'Chat', bindings: { 'ctrl+x tab': null } }] }
 
-// A file that holds the mod's lines and a line that switches Ctrl+V off in Claude Code.
 const WITH_CTRL_V_OFF: { bindings: Block[] } = { bindings: [{ context: 'Global', bindings: { 'ctrl+x': 'app:cycleDiffBase' } }, { context: 'Chat', bindings: { 'ctrl+v': null, 'ctrl+x tab': null } }] }
 
 test('the merge adds missing lines, keeps the person\'s own and names a replaced one', () => {
@@ -49,10 +48,10 @@ const HOME = 'C:/Users/me'
 const PERSON_PATH = `${HOME}/.claude/keybindings.json`
 const ENV = { USERPROFILE: HOME }
 
-// The engine may answer a path with backslashes and a drive letter, so paths are compared as forward-slash tails.
+// The engine may answer a path with backslashes and a drive letter. Paths are compared as forward-slash tails.
 const slashed = (path: string) => path.replaceAll('\\', '/')
 
-// Stands for the disk: the mod's own keybindings.json, the person's file when there is one, and a record of every write.
+// Stands for the disk: the mod's keybindings.json and the person's file, when there is one. Returns every write.
 function disk(on: any, person?: string, personPath = PERSON_PATH) {
   const written: Record<string, string> = {}
   const isPerson = (path: string) => slashed(path).endsWith(personPath)
@@ -157,7 +156,6 @@ test('/bct-remove-keys takes out the mod\'s lines, keeps the person\'s own and s
   })
 })
 
-// No write when there is nothing to take out.
 const NOTHING_TO_REMOVE: [string, string | undefined, string][] = [
   ['there is no file', undefined, "Your keybindings.json holds none of the mod's key settings."],
   ['the file holds none of the lines', fileText({ bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:killAgents' } }] }), "Your keybindings.json holds none of the mod's key settings."],
@@ -187,7 +185,7 @@ for (const [name, env, path] of PLACES) {
   })
 }
 
-// A session start runs every part of the mod, so the parts that are not under test get quiet answers.
+// A session start runs every part of the mod. The parts under no test get quiet answers.
 async function startSession($: any, on: any) {
   const toasts: string[] = []
   const commands: string[] = []

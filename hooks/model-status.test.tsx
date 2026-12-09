@@ -1,8 +1,10 @@
-import { expect } from 'claude-code/testing'
+// Tests of model-status.tsx: the model row, the agent tree, the cache time and the limits band.
+import { expect, mock } from 'claude-code/testing'
 import { test } from './testing'
 import { agentTree, cacheText, hintTail, isRewarmDue, lifetimeOf, limitOutlook, meterCells, readableModel, resetLabel, tokenAmount, treeWindow } from './model-status'
 
-const HINT = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'PromptHint' } as const
+const MODEL_ROW = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'PromptHint', props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } }
+const BAND = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 100 } }
 
 test('model ids read as their names', () => {
   expect(readableModel('claude-opus-5-5')).toBe('Opus 5.5')
@@ -17,7 +19,7 @@ test('the tail shows the model and the effort that are known', () => {
 })
 
 test('a row under the hint line shows the model and effort, with working agents as a tree under it', async ($, on) => {
-  // Stands for the engine's hint line beneath the mod: records the tail it is handed.
+  // Stands for the engine's hint line beneath the mod.
   on('ui.render', () => ({ type: 'Text', props: {}, children: ['? for shortcuts'] }) as any)
   on('clock.every', () => ({ value: undefined }) as any)
   const views: object[] = []
@@ -29,18 +31,17 @@ test('a row under the hint line shows the model and effort, with working agents 
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('command.run', () => ({ text: '' }))
   await $.command.run({ command: 'model', args: '' } as any)
-  const ui = await $.ui.mount({ ...HINT, props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } })
+  const ui = await $.ui.mount(MODEL_ROW as any)
   expect(await ui.find({ type: 'Button', text: 'Opus 5.5' } as any)).toBeDefined()
   await ui.unmount()
   await $.command.run({ command: 'effort', args: 'xhigh' } as any)
-  const again = await $.ui.mount({ ...HINT, props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } })
+  const again = await $.ui.mount(MODEL_ROW as any)
   expect(await again.find({ type: 'Button', text: 'Opus 5.5 · xhigh' } as any)).toBeDefined()
   expect(await again.find({ type: 'Text', text: '? for shortcuts' } as any)).toBeDefined()
   await again.press({ key: 'agent-a' })
   expect(views).toEqual([{ agentId: 'a' }])
   await again.unmount()
 })
-
 
 test("Claude Code's own agent rows are hidden", async ($, on) => {
   const hidden: boolean[] = []
@@ -109,7 +110,7 @@ test('the row above the composer shows the context meter', async ($, on) => {
   on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [{ kind: 'five_hour', percentUsed: 21, resetsAt }], context: { tokens: 128_000, window: 1_000_000, percent: 13 } } }) as any)
   on('clock.now', () => ({ value: 0 }) as any)
   on('ui.render', () => ({ type: 'Text', props: {}, children: [''] }) as any)
-  const ui = await $.ui.mount({ plugin: 'better-claude-terminal', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 100 } } as any)
+  const ui = await $.ui.mount(BAND as any)
   expect(await ui.find({ type: 'Text', text: ' 13%' } as any)).toBeDefined()
   expect(await ui.find({ type: 'Text', text: '5H' } as any)).toBeDefined()
   expect(await ui.find({ type: 'Text', text: ' ' + resetLabel(resetsAt, 0) } as any)).toBeDefined()
@@ -118,7 +119,6 @@ test('the row above the composer shows the context meter', async ($, on) => {
   expect(boxes.map(box => box.props.justifyContent)).toContain('space-between')
   await ui.unmount()
 })
-
 
 // Stands for the engine around the model row on the given platform: the model, the agents, a
 // context reading, and a store that keeps the bell's last choice.
@@ -135,8 +135,6 @@ function modelRowEngine(on: any, platform: string, agents: object[] = []) {
   on('agent.list', () => ({ value: agents }) as any)
   return stored
 }
-
-const MODEL_ROW = { plugin: 'better-claude-terminal', surface: 'terminal', component: 'PromptHint', props: { isDraft: false, isWorking: false, hint: '? for shortcuts' } }
 
 test('the bell turns the notifications of this session off and on and keeps the choice for new sessions', async ($, on) => {
   const stored = modelRowEngine(on, 'windows')
@@ -227,14 +225,14 @@ const AMBER = '#fbbf24'
 const RED = '#f87171'
 const GREY = '#8b90a0'
 
-// Answers the usage the test sets, at time 0; texts() mounts the band above the composer and returns its Text elements.
+// Answers the usage the test sets, at time 0. texts() mounts the band above the composer and returns its Text elements.
 function mockBand($: any, on: any) {
   const usage = { rateLimits: [] as object[], percent: 10 }
   on('session.usage', () => ({ value: { startedAt: 0, rateLimits: usage.rateLimits, context: { tokens: 1000, window: 1_000_000, percent: usage.percent } } }) as any)
   on('clock.now', () => ({ value: 0 }) as any)
   on('ui.render', () => ({ type: 'Text', props: {}, children: [''] }) as any)
   const texts = async (): Promise<any[]> => {
-    const ui = await $.ui.mount({ plugin: 'better-claude-terminal', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 5, bodyColumns: 100 } } as any)
+    const ui = await $.ui.mount(BAND as any)
     const found = (await ui.findAll({ type: 'Text' } as any)) as any[]
     await ui.unmount()
     return found
@@ -290,4 +288,164 @@ test('a part that fails shows one toast, and the command it hooks still answers'
   await $.command.run({ command: 'model', args: '' } as any)
   expect(toasts.length).toBe(1)
   expect(toasts[0]).toMatch(/^better-claude-terminal: the model row failed \(.+\)\. Claude Code went on without it\.$/)
+})
+
+// --- The cache time, read from the transcript and shown beside the Auto-rewarm switch ---
+
+const START = { cwd: '/', surface: 'terminal', isInteractive: true, source: 'startup' }
+const REWARM_PROMPT = 'Cache keep-alive from better-claude-terminal. Reply with only: ok'
+const HOUR_CACHE = { ephemeral_1h_input_tokens: 10 }
+
+// A transcript: one JSON row per line, oldest first.
+const jsonl = (...rows: object[]) => rows.map(row => JSON.stringify(row)).join('\n')
+
+// A request of the main conversation that began `minutes` ago and wrote the given cache lifetime.
+const request = (minutes: number, cacheCreation?: object, extra: object = {}) => ({
+  type: 'assistant',
+  timestamp: new Date(Date.now() - minutes * 60_000).toISOString(),
+  message: { role: 'assistant', usage: cacheCreation ? { cache_creation: cacheCreation } : {} },
+  ...extra,
+})
+
+// Stands for the engine around a session start whose transcript holds `transcript`. The clock
+// starts now and moves only when the test moves it. Returns the clock and the reads of the file.
+function sessionWithTranscript(on: any, transcript: string, size = transcript.length) {
+  const clock = mock.clock(on, { now: Date.now() })
+  const reads: any[] = []
+  mock.store(on)
+  on('session.model', () => ({ value: 'claude-opus-5-5' }))
+  on('session.info', () => ({ value: { transcriptPath: 'session.jsonl', platform: 'macos' } }))
+  on('fs.exists', () => ({ value: true }))
+  on('fs.stat', () => ({ value: { size } }))
+  on('fs.read', (_: unknown, e: any) => (reads.push({ offset: e.offset, length: e.length }), { value: transcript }) as any)
+  on('agent.list', () => ({ value: [] }) as any)
+  on('ui.render', () => ({ type: 'Text', props: {}, children: [''] }) as any)
+  on('command.register', () => ({ value: undefined }) as any)
+  on('session.start', () => ({ cwd: '/' }) as any)
+  return { clock, reads }
+}
+
+const cacheShown = async (ui: any) =>
+  (await ui.findAll({ type: 'Text' } as any)).map((found: any) => found.text).find((text: string) => /left$|^COLD$/.test(text ?? ''))
+
+test('the cache time counts from the newest main request, with the lifetime of the newest request that names one', async ($, on) => {
+  sessionWithTranscript(on, jsonl(
+    { type: 'system', subtype: 'compact_boundary', isSidechain: false },
+    request(10.5, HOUR_CACHE),
+    request(2.5),
+    request(0.5, { ephemeral_5m_input_tokens: 10 }, { isSidechain: true }),
+  ) + '\n{"role":"assistant","usage": broken')
+  await $.session.start(START as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  expect(await cacheShown(ui)).toBe('57m left')
+  await ui.unmount()
+})
+
+test('a request that wrote no cache reads as a cache of 5 minutes, and a compaction before it does not make it cold', async ($, on) => {
+  sessionWithTranscript(on, jsonl({ type: 'system', subtype: 'compact_boundary', isSidechain: false }, request(1.5)))
+  await $.session.start(START as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  expect(await cacheShown(ui)).toBe('3m left')
+  await ui.unmount()
+})
+
+test('only the last 2 MiB of a long transcript is read', async ($, on) => {
+  const size = 5 * 1024 * 1024
+  const { reads } = sessionWithTranscript(on, jsonl(request(1.5, HOUR_CACHE)), size)
+  await $.session.start(START as any)
+  const tail = 2 * 1024 * 1024
+  expect(reads.some(read => read.offset === size - tail && read.length === tail)).toBe(true)
+})
+
+test('the row shows the cache time in green, COLD in amber, and an Auto-rewarm switch that turns once, on, off', async ($, on) => {
+  sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
+  on('session.compact', (_: unknown, e: any) => ({ messages: e.messages }) as any)
+  await $.session.start(START as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  const colorOf = async (text: string) => ((await ui.find({ type: 'Text', text } as any)) as any)?.props.color
+  expect(await ui.find({ type: 'Text', text: ' · Cache ' } as any)).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: ' · ' } as any)).toBeDefined()
+  expect(await colorOf('54m left')).toBe(GREEN)
+  const switchLabel = async (label: string) => ((await ui.find({ type: 'Button', text: label } as any)) as any)?.props.dimColor
+  expect(await switchLabel('Auto-rewarm OFF')).toBe(true)
+  for (const label of ['Auto-rewarm ONCE', 'Auto-rewarm ON', 'Auto-rewarm OFF']) {
+    await ui.press({ key: 'rewarm' })
+    expect(await switchLabel(label)).toBe(label === 'Auto-rewarm OFF')
+  }
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'Summary.', toolUses: [] }] } as any)
+  expect(await colorOf('COLD')).toBe(AMBER)
+  await ui.unmount()
+})
+
+test('the row has no cache time and no Auto-rewarm switch before a request is known', async ($, on) => {
+  sessionWithTranscript(on, jsonl(request(1, HOUR_CACHE, { isSidechain: true })))
+  await $.session.start(START as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  expect(await cacheShown(ui)).toBeUndefined()
+  expect(await ui.find({ key: 'rewarm' } as any)).toBeUndefined()
+  expect(await ui.find({ type: 'Button', text: 'Opus 5.5' } as any)).toBeDefined()
+  await ui.unmount()
+})
+
+// A session start whose transcript holds the given rows, with the pings the mod sends recorded.
+async function rewarmSession($: any, on: any, transcript: string) {
+  const submitted: string[] = []
+  on('prompt.submit', (_: unknown, e: any) => (submitted.push(e.text), { text: e.text }) as any)
+  const { clock } = sessionWithTranscript(on, transcript)
+  await $.session.start(START as any)
+  return { submitted, clock, ui: await $.ui.mount(MODEL_ROW as any) }
+}
+
+// Turns Auto-rewarm on, runs the cache timer once and returns the pings sent and the cache time shown.
+async function pingsWithRewarmOn($: any, on: any, transcript: string) {
+  const { submitted, clock, ui } = await rewarmSession($, on, transcript)
+  await ui.press({ key: 'rewarm' })
+  await ui.press({ key: 'rewarm' })
+  await clock.advance(30_000)
+  const cache = await cacheShown(ui)
+  await ui.unmount()
+  return { submitted, cache }
+}
+
+test('Auto-rewarm once pings when the cache is due, turns itself off, and pings a request only once', async ($, on) => {
+  const { submitted, clock, ui } = await rewarmSession($, on, jsonl(request(56, HOUR_CACHE)))
+  await clock.advance(30_000)
+  expect(submitted).toEqual([])
+  await ui.press({ key: 'rewarm' })
+  await clock.advance(30_000)
+  expect(submitted).toEqual([REWARM_PROMPT])
+  expect(await ui.find({ type: 'Button', text: 'Auto-rewarm OFF' } as any)).toBeDefined()
+  await ui.press({ key: 'rewarm' })
+  await ui.press({ key: 'rewarm' })
+  await clock.advance(30_000)
+  expect(submitted.length).toBe(1)
+  await ui.unmount()
+})
+
+test('Auto-rewarm sends no ping while the cache is not yet due', async ($, on) => {
+  const { submitted, cache } = await pingsWithRewarmOn($, on, jsonl(request(50.5, HOUR_CACHE)))
+  expect(cache).toBe('9m left')
+  expect(submitted).toEqual([])
+})
+
+test('Auto-rewarm sends no ping to a cache that is cold', async ($, on) => {
+  const { submitted, cache } = await pingsWithRewarmOn($, on, jsonl(request(70, HOUR_CACHE)))
+  expect(cache).toBe('COLD')
+  expect(submitted).toEqual([])
+})
+
+test('each agent line draws its branch, its name and its details', async ($, on) => {
+  const agents = [
+    { id: 'a', description: 'Survey', model: 'claude-haiku-5-5', status: 'running', tokenCount: 850 },
+    { id: 'b', parentId: 'a', description: 'Nested', model: 'claude-haiku-5-5', effort: 'low', status: 'waiting' },
+  ]
+  modelRowEngine(on, 'macos', agents)
+  on('clock.every', () => ({ value: undefined }) as any)
+  await $.command.run({ command: 'model', args: '' } as any)
+  const ui = await $.ui.mount(MODEL_ROW as any)
+  const textsOf = async () => ((await ui.findAll({ type: 'Text' } as any)) as any[]).map(found => found.text)
+  const texts = await textsOf()
+  for (const shown of ['└─ ', '   └─ ', ' · Haiku 5.5 · 850 tokens', ' · Haiku 5.5 · low · waiting', ' ']) expect(texts).toContain(shown)
+  expect(await ui.find({ type: 'Button', text: 'Nested' } as any)).toBeDefined()
+  await ui.unmount()
 })

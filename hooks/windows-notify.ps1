@@ -1,18 +1,13 @@
-# Shows one Windows notification for a Claude Code hook event. hooks/windows-notify.ts runs it
-# when Claude finishes a turn (Stop) or needs the person (Notification), on Windows alone,
-# and passes the hook's JSON input on stdin. The title names the chat (its name, or the title
-# Claude Code gave it) and the project folder ("cwd"), so notifications from several
-# sessions can be told apart. The text is the Notification event's "message"; for Stop it
-# is the start of Claude's last reply (the input's "last_assistant_message", else the last
-# reply in the session's transcript), without Markdown marks and line breaks, cut short.
-# -Text is the text when none of these is there.
+# Shows one Windows notification for a Claude Code hook event. windows-notify.ts runs it and
+# passes the hook's JSON input on stdin. The title names the chat and the project folder.
+# The text is the start of the reply or of the message. -Text is the text when there is none.
 param([string]$Text = 'Claude Code needs you.')
 
 $PREVIEW_CHARS = 160
 $TAIL_BYTES = 4MB
 
-# The last $TAIL_BYTES of a file, as UTF-8 lines; when the file is longer than that, the first
-# line, likely cut, is left out.
+# The last $TAIL_BYTES of a file, as UTF-8 lines. When the file is longer, the first line is
+# left out, because it can be cut.
 function Read-Tail([string]$path) {
   $stream = [System.IO.File]::Open($path, 'Open', 'Read', 'ReadWrite')
   try {
@@ -25,7 +20,7 @@ function Read-Tail([string]$path) {
   } finally { $stream.Dispose() }
 }
 
-# The chat's name: the last name set with /rename, else the title Claude Code gave it.
+# The name set with /rename (customTitle), else the title Claude Code gave (aiTitle).
 function Get-ChatName([string]$path, [string[]]$tail) {
   foreach ($kind in 'customTitle', 'aiTitle') {
     $pattern = '"' + $kind + '":"((?:[^"\\]|\\.)*)"'
@@ -36,7 +31,6 @@ function Get-ChatName([string]$path, [string[]]$tail) {
   return $null
 }
 
-# The text of the main conversation's last reply.
 function Get-LastReply([string[]]$tail) {
   for ($i = $tail.Count - 1; $i -ge 0; $i--) {
     $line = $tail[$i]
@@ -49,14 +43,12 @@ function Get-LastReply([string[]]$tail) {
   return $null
 }
 
-# Markdown marks and line breaks removed, cut to the preview length. An underscore inside a
-# word, as in my_file.txt, is kept.
+# An underscore inside a word, as in my_file.txt, is kept.
 function Get-Preview([string]$text) {
   $plain = ($text -replace '[\*`#>]', '' -replace '(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])', '' -replace '\s+', ' ').Trim()
   if ($plain.Length -le $PREVIEW_CHARS) { return $plain }
   return $plain.Substring(0, $PREVIEW_CHARS).TrimEnd() + '...'
 }
-
 
 $hookInput = [Console]::In.ReadToEnd()
 $title = 'Claude Code'

@@ -6,22 +6,9 @@ import { isCliSession } from './cli-only'
 import { reportFailure } from './report-failure'
 import { isWindows } from './windows'
 
-// The model status part of better-claude-terminal, for the area around the composer.
-// Under the dim hint line below the composer, a second row shows the session's model, its
-// effort and how long the prompt cache stays warm, for example "Opus 5.5 · high ·
-// Cache 54m left".
-// While agents run, they hang under that row as a tree, one line each with its model,
-// effort, status and tokens. A press on an agent opens its transcript in the main view; a
-// press on the model row goes back. A tree longer than 10 rows shows 9 agents at a time, with a
-// row of "▲ n more" and "▼ n more" buttons under them. Claude Code's own agent list under the
-// composer is hidden.
-// The band above the composer shows whether the plan's limits last until they reset, the
-// 5-hour and weekly limits, and how full the context window is.
-// The model is read when the session starts, after each /model, and at the start of each
-// turn. Mods cannot ask for the effort, so it is read from each request Claude sends to the
-// model, and from the level typed with /effort; a change by Shift+Up or Shift+Down shows
-// with the next request. The cache time counts from the main conversation's last request:
-// each request sets it, and the session start reads it from the end of the transcript.
+// The parts of better-claude-terminal around the composer: the model row under it (model,
+// effort, cache time, Auto-rewarm switch) with the tree of running agents, and the band above
+// it with the plan limits and the context meter.
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -37,18 +24,17 @@ const SESSION_LABEL = 'This session'
 const FILLED_CELL = '█'
 const EMPTY_CELL = '░'
 
-// The model row and the band above the composer read this value while they draw, so a
-// change redraws those two alone, not the messages the rest of the mod draws.
+// The model row and the limits band read this value while they draw: raising it redraws those
+// two and not the messages the rest of the mod draws.
 const statusTick = atom({ plugin: 'better-claude-terminal', key: 'statusTick' } as const, 0)
 
 function redraw($: EngineInterface) {
   return update($, statusTick, tick => tick + 1)
 }
 
-// The components the engine draws with: Box, Text, Button.
 type Ui = ReturnType<EngineInterface['ui']['resolve']>
 
-// Where a meter turns amber and red, by the part used.
+// The part used, in percent, from which a meter turns amber and red.
 type ColorSteps = { amberFrom: number; redFrom: number }
 const CONTEXT_COLORS: ColorSteps = { amberFrom: 60, redFrom: 80 }
 const LIMIT_COLORS: ColorSteps = { amberFrom: 75, redFrom: 90 }
@@ -60,10 +46,10 @@ function usageColor(percent: number, { amberFrom, redFrom }: ColorSteps): string
 
 // --- Model and effort ---
 
-// The model's name, as the hint line shows it; undefined until it is first read.
 let modelName: string | undefined
 
-// The effort level, as the last request or /effort set it; undefined until then.
+// Mods cannot ask for the effort. It comes from each request of the main conversation and from
+// /effort, so a change with Shift+Up or Shift+Down shows with the next request.
 let effortLevel: string | undefined
 
 const EFFORT_LEVELS = new Set(['low', 'medium', 'high', 'xhigh', 'max'])
@@ -94,10 +80,7 @@ async function refreshModel($: EngineInterface) {
 
 // --- The agent tree ---
 
-// Agents that still work; the tree shows these, and the agents above them.
 const ACTIVE_STATUSES = new Set(['pending', 'running', 'waiting'])
-
-// How often the tree redraws while agents work.
 const AGENT_REDRAW_MS = 2000
 
 type TreeAgent = { id: string; parentId?: string; description: string; model?: string; effort?: unknown; status: string; tokenCount?: number }
@@ -111,8 +94,7 @@ function tokenText(count: number): string {
 function agentDetails(agent: TreeAgent): string {
   const effort = typeof agent.effort === 'string' ? agent.effort : undefined
   const tokens = agent.tokenCount ? tokenText(agent.tokenCount) : undefined
-  // The tree lists only working agents, so "running" goes without saying; "pending" and
-  // "waiting" are shown.
+  // The tree lists only working agents, so "running" is not shown; "pending" and "waiting" are.
   const status = agent.status === 'running' ? undefined : agent.status
   return [hintTail(agent.model && readableModel(agent.model), effort), status, tokens].filter(Boolean).join(' · ')
 }
@@ -132,8 +114,8 @@ function shownAgentIds(agents: readonly TreeAgent[]): Set<string> {
   return shown
 }
 
-// The shown agents, by the agent each hangs under. An agent whose parent is not shown hangs
-// directly under the root, which is the key undefined.
+// The shown agents, by the agent each hangs under. The key undefined is the root: an agent
+// whose parent is not shown hangs under it.
 function childrenByParent(agents: readonly TreeAgent[]): Map<string | undefined, TreeAgent[]> {
   const shown = shownAgentIds(agents)
   const children = new Map<string | undefined, TreeAgent[]>()
@@ -147,43 +129,47 @@ function childrenByParent(agents: readonly TreeAgent[]): Map<string | undefined,
   return children
 }
 
-// The lines of the agents under one parent, each followed by the lines under it.
+const BRANCH_MIDDLE = { branch: '├─ ', indent: '│  ' }
+const BRANCH_LAST = { branch: '└─ ', indent: '   ' }
+
 function branchLines(children: ReadonlyMap<string | undefined, TreeAgent[]>, parentId: string | undefined, prefix: string): TreeLine[] {
   const siblings = children.get(parentId) ?? []
   return siblings.flatMap((agent, index) => {
-    const isLast = index === siblings.length - 1
-    const line = { branch: prefix + (isLast ? '└─ ' : '├─ '), text: agent.description, details: agentDetails(agent), agentId: agent.id }
-    return [line, ...branchLines(children, agent.id, prefix + (isLast ? '   ' : '│  '))]
+    const glyph = index === siblings.length - 1 ? BRANCH_LAST : BRANCH_MIDDLE
+    const line = { branch: prefix + glyph.branch, text: agent.description, details: agentDetails(agent), agentId: agent.id }
+    return [line, ...branchLines(children, agent.id, prefix + glyph.indent)]
   })
 }
 
-// The active agents, and those above them, as tree lines under a root line: one line per
-// agent, its description on a branch, then its model, effort, a status other than running,
-// and its tokens.
+// One line per working agent and per agent above it, in tree order.
+function agentLines(agents: readonly TreeAgent[]): TreeLine[] {
+  return branchLines(childrenByParent(agents), undefined, '')
+}
+
+// The root line, then the agent lines. No lines at all when no agent works.
 export function agentTree(root: TreeLine, agents: readonly TreeAgent[]): TreeLine[] {
-  const lines = branchLines(childrenByParent(agents), undefined, '')
+  const lines = agentLines(agents)
   return lines.length > 0 ? [root, ...lines] : []
 }
 
-// The tree takes at most TREE_ROWS rows. A longer tree shows a window of WINDOW_ROWS agents, with
-// a row under it whose buttons move the window a page up or down; clicks reach them in the
-// fullscreen view.
+// A tree of more than TREE_ROWS lines shows a window of WINDOW_ROWS lines and, under it, a row of
+// buttons that page up and down. The buttons take clicks in the fullscreen view.
 const TREE_ROWS = 10
 const WINDOW_ROWS = TREE_ROWS - 1
 
-// The first tree line the window shows; a reload starts at the top.
 let treeOffset = 0
 
-// The lines of a tree of lineCount lines that show, from offset, kept inside the tree, and how
-// many lines are hidden above and below them.
-export function treeWindow(lineCount: number, offset: number): { start: number; end: number; above: number; below: number } {
+type TreeView = { start: number; end: number; above: number; below: number }
+
+// The window of a tree of lineCount lines that starts at offset, moved to stay inside the
+// tree, and how many lines are hidden above and below it.
+export function treeWindow(lineCount: number, offset: number): TreeView {
   if (lineCount <= TREE_ROWS) return { start: 0, end: lineCount, above: 0, below: 0 }
   const start = Math.min(Math.max(0, offset), lineCount - WINDOW_ROWS)
   const end = start + WINDOW_ROWS
   return { start, end, above: start, below: lineCount - end }
 }
 
-// The timer that redraws the tree while agents work; null while none do.
 let redrawTimer: Timer | null = null
 
 function watchAgents($: EngineInterface) {
@@ -194,6 +180,41 @@ function watchAgents($: EngineInterface) {
 function stopWatching() {
   redrawTimer?.cancel()
   redrawTimer = null
+}
+
+async function readAgentLines($: EngineInterface): Promise<TreeLine[]> {
+  const agents = await $.agent.list().catch(() => [])
+  return agentLines(agents)
+}
+
+// Moves the window of the tree to start at offset. The next draw keeps it inside the tree.
+function showTreeFrom($: EngineInterface, offset: number) {
+  treeOffset = offset
+  return redraw($)
+}
+
+// One row per agent line. A press on its name puts that agent's transcript in the main view.
+function agentRows($: EngineInterface, { Box, Button, Text }: Ui, lines: readonly TreeLine[]) {
+  return lines.map(line => (
+    <Box key={line.agentId}>
+      <Text>{line.branch}</Text>
+      <Button key={`agent-${line.agentId}`} label={line.text} plain onPress={() => $.ui.view({ agentId: line.agentId })} />
+      <Text dimColor>{line.details && ` · ${line.details}`}</Text>
+    </Box>
+  ))
+}
+
+// The row of page buttons under a tree longer than its window; nothing when the tree shows whole.
+function treePager($: EngineInterface, { Box, Button, Text }: Ui, view: TreeView) {
+  if (view.above === 0 && view.below === 0) return null
+  return (
+    <Box key="tree-pages">
+      <Text>{'   '}</Text>
+      {view.above > 0 && <Button key="tree-up" label={`▲ ${view.above} more`} plain dimColor onPress={() => showTreeFrom($, view.start - WINDOW_ROWS)} />}
+      {view.above > 0 && view.below > 0 && <Text>{'   '}</Text>}
+      {view.below > 0 && <Button key="tree-down" label={`▼ ${view.below} more`} plain dimColor onPress={() => showTreeFrom($, view.start + WINDOW_ROWS)} />}
+    </Box>
+  )
 }
 
 // --- The prompt cache ---
@@ -229,35 +250,33 @@ export function cacheText(now: number, requestAt?: number, lifetime?: number): s
 
 // --- Auto-rewarm ---
 
-// With auto-rewarm on, the mod sends a short prompt shortly before the cache goes cold, so
-// the cache is read again and stays warm. It pings only while the cache is still warm: a
-// cache that went cold while the computer slept or the session was closed stays cold. One
-// ping per request: the ping's own request starts the cache time again. "once" pings one
-// time, then turns to "off".
+// With Auto-rewarm on, the mod sends a short prompt shortly before the cache goes cold, so the
+// cache is read again and stays warm. It pings only while the cache is warm: a cache that went
+// cold while the computer slept stays cold. One ping per request, because the ping's own
+// request starts the cache time again. "once" pings one time, then turns to "off".
 type RewarmMode = 'off' | 'once' | 'on'
-// What a click on the switch turns each mode to.
 const NEXT_REWARM_MODE: Record<RewarmMode, RewarmMode> = { off: 'once', once: 'on', on: 'off' }
+// How long before a cache goes cold the ping is due, by the cache's lifetime.
+const REWARM_LEAD_HOUR_CACHE = 5 * MINUTE
+const REWARM_LEAD_SHORT_CACHE = MINUTE
 const rewarmMode = atom({ plugin: 'better-claude-terminal', key: 'rewarmMode' } as const, 'off' as RewarmMode)
 const REWARM_PROMPT = 'Cache keep-alive from better-claude-terminal. Reply with only: ok'
 let isTurnRunning = false
 let rewarmedFor: number | undefined
 
-// The end of the main turn; called by register.tsx.
 export function noteTurnEnd() {
   isTurnRunning = false
 }
 
-// Whether the cache is due a ping now: 5 minutes or less left of a 1-hour cache, 1 minute or
-// less of a 5-minute one, and not cold yet.
+// Whether the cache is warm and close enough to its end for a ping.
 export function isRewarmDue(now: number, requestAt?: number, lifetime = FIVE_MINUTES): boolean {
   if (requestAt === undefined) return false
   const left = requestAt + lifetime - now
-  const lead = lifetime >= HOUR ? 5 * MINUTE : MINUTE
+  const lead = lifetime >= HOUR ? REWARM_LEAD_HOUR_CACHE : REWARM_LEAD_SHORT_CACHE
   return left > 0 && left <= lead
 }
 
-// Runs on the cache timer: pings once for the last request when auto-rewarm is on or once,
-// no turn runs and the cache is due.
+// Runs on the cache timer. Pings at most once for each last request.
 async function rewarmIfDue($: EngineInterface) {
   if (isTurnRunning || lastRequestAt === undefined || rewarmedFor === lastRequestAt) return
   const mode = await read($, rewarmMode)
@@ -268,37 +287,60 @@ async function rewarmIfDue($: EngineInterface) {
   void $.prompt.submit({ text: REWARM_PROMPT })
 }
 
-// A compaction replaces the conversation, so the next request writes a new cache. The mod
-// marks the cache cold: a request time of 0 reads as COLD, and auto-rewarm skips it.
+// A compaction replaces the conversation, so the next request writes a new cache. A request
+// time of 0 reads as COLD, and Auto-rewarm skips it.
 function markCacheCold() {
   lastRequestAt = 0
 }
 
-// Whether a transcript row is the main conversation's compaction.
+const COMPACT_SUBTYPE = 'compact_boundary'
+const COMPACT_BOUNDARY_TEXT = `"subtype":"${COMPACT_SUBTYPE}"`
+
 function isCompaction(row: any): boolean {
-  return row.type === 'system' && row.subtype === 'compact_boundary' && !row.isSidechain
+  return row.type === 'system' && row.subtype === COMPACT_SUBTYPE && !row.isSidechain
 }
 
-// Reads the end of the transcript for the main conversation's last request and its last
-// cache write: so the row is right after a restart or a reload, before the next request. A
-// compaction after the last request means the cache is cold.
-async function readLastRequest($: EngineInterface) {
+// The end of the transcript as lines, newest first. No lines when there is no transcript.
+async function readTranscriptTail($: EngineInterface): Promise<string[]> {
   const { transcriptPath } = await $.session.info()
-  if (!transcriptPath || !(await $.fs.exists(transcriptPath))) return
+  if (!transcriptPath || !(await $.fs.exists(transcriptPath))) return []
   const { size } = await $.fs.stat(transcriptPath)
   const offset = Math.max(0, size - TRANSCRIPT_TAIL)
-  const lines = (await $.fs.read(transcriptPath, { offset, length: size - offset })).split('\n').reverse()
-  for (const line of lines) {
-    const isBoundary = lastRequestAt === undefined && line.includes('"subtype":"compact_boundary"')
-    if (!isBoundary && (!line.includes('"usage"') || !line.includes('"role":"assistant"'))) continue
-    let row: any
-    try { row = JSON.parse(line) } catch { continue }
+  const tail = await $.fs.read(transcriptPath, { offset, length: size - offset })
+  return tail.split('\n').reverse()
+}
+
+// Whether a line may hold a request: an assistant row that carries usage. This text test comes
+// before the parse, which most lines do not need.
+function mayBeRequest(line: string): boolean {
+  return line.includes('"usage"') && line.includes('"role":"assistant"')
+}
+
+function parseRow(line: string): any {
+  try { return JSON.parse(line) } catch { return undefined }
+}
+
+// Takes the request time and the cache lifetime from an assistant row of the main
+// conversation. True once the lifetime is known, which ends the search.
+function recordRequest(row: any): boolean {
+  if (row.isSidechain || !row.message?.usage) return false
+  const at = Date.parse(row.timestamp)
+  if (Number.isFinite(at)) lastRequestAt ??= at
+  cacheLifetime ??= lifetimeOf(row.message.usage.cache_creation)
+  return cacheLifetime !== undefined
+}
+
+// Reads the end of the transcript for the main conversation's last request and its last cache
+// write: so the row is right after a restart or a reload, before the next request. A compaction
+// after the last request means the cache is cold.
+async function readLastRequest($: EngineInterface) {
+  for (const line of await readTranscriptTail($)) {
+    const isBoundary = lastRequestAt === undefined && line.includes(COMPACT_BOUNDARY_TEXT)
+    if (!isBoundary && !mayBeRequest(line)) continue
+    const row = parseRow(line)
+    if (!row) continue
     if (isBoundary && isCompaction(row)) return markCacheCold()
-    if (row.isSidechain || !row.message?.usage) continue
-    const at = Date.parse(row.timestamp)
-    if (Number.isFinite(at)) lastRequestAt ??= at
-    cacheLifetime ??= lifetimeOf(row.message.usage.cache_creation)
-    if (cacheLifetime !== undefined) break
+    if (recordRequest(row)) break
   }
 }
 
@@ -306,7 +348,7 @@ async function readLastRequest($: EngineInterface) {
 
 const METER_CELLS = 8
 
-// The forecast marker turns amber where the use is forecast to pass the limit, and red far past it.
+// Forecast percents of the limit: the marker turns amber from the first, and red above the second.
 const FORECAST_PAST_LIMIT = 100
 const FORECAST_FAR_PAST_LIMIT = 130
 
@@ -334,9 +376,8 @@ function markerColor(forecast?: number): string {
   return forecast > FORECAST_FAR_PAST_LIMIT ? RED : AMBER
 }
 
-// "5H ██░█░░░░ 21% SA 21:20", "Context 1M ██░░░░░░ 25%": the label, a dim note
-// before the meter or after the part used, the meter with its forecast marker, and the part
-// used. The marker is amber or red when the forecast runs past the limit.
+// "5H ██░█░░░░ 21% SA 21:20", "Context 1M ██░░░░░░ 25%": the label, a dim note before the meter
+// or after the part used, the meter with its forecast marker, and the part used.
 type MeterNotes = { before?: string; after?: string; forecast?: number }
 function meterItem({ Text }: Ui, label: string, percent: number, color: string, { before, after, forecast }: MeterNotes = {}) {
   const meter = meterCells(percent, forecast)
@@ -368,8 +409,8 @@ const TRUST = 0.25
 
 type LimitReading = { kind: string; percentUsed: number; resetsAt?: string }
 
-// A limit whose window is running, at this pace: when it resets, when the limit runs out,
-// and the part used it reaches by the reset.
+// A limit whose window is running. Times are in ms; projected is the part used, in percent,
+// that the limit reaches by its reset.
 type PacedLimit = { label: string; percentUsed: number; resetsAt: number; runsOutAt: number; projected: number }
 type Outlook = { text: string; tone: 'ok' | 'tight' | 'out' }
 
@@ -404,6 +445,17 @@ function pacedLimit({ label, windowMs }: LimitKind, { percentUsed, resetsAt: res
   return { label, percentUsed, resetsAt, runsOutAt, projected: percentUsed + rate * (resetsAt - now) }
 }
 
+type ReportedLimit = { known: LimitKind; reading: LimitReading; paced: PacedLimit | undefined }
+
+// For each kind in LIMIT_KINDS, the first reading of that kind that Claude Code reported, with
+// its pace.
+function reportedLimits(readings: readonly LimitReading[], now: number): ReportedLimit[] {
+  return LIMIT_KINDS.flatMap(known => {
+    const reading = readings.find(reported => reported.kind === known.kind)
+    return reading ? [{ known, reading, paced: pacedLimit(known, reading, now) }] : []
+  })
+}
+
 // The limits that run out before their reset, soonest first: "5H runs out at 20:05,
 // resets at 21:20"; with several, "5H runs out at 20:05 (resets at 21:20) and W on
 // Thursday 15:00 (resets on Saturday 21:20)".
@@ -418,7 +470,8 @@ function runOutText(short: readonly PacedLimit[], now: number): string {
 // One line on the limits: a limit reached; when each limit that runs out before its reset
 // does so at this pace; or on track with every running limit. Undefined when no limit has
 // a running window.
-function outlookOf(running: readonly PacedLimit[], now: number): Outlook | undefined {
+function outlookOf(limits: readonly ReportedLimit[], now: number): Outlook | undefined {
+  const running = limits.flatMap(({ paced }) => paced ?? [])
   if (running.length === 0) return undefined
   const reached = running.find(limit => limit.percentUsed >= 100)
   if (reached) return { text: `Limit reached. Usage resumes at ${clockTime(reached.resetsAt)}.`, tone: 'out' }
@@ -430,8 +483,7 @@ function outlookOf(running: readonly PacedLimit[], now: number): Outlook | undef
 
 // The outlook for the readings Claude Code reported, in the order of LIMIT_KINDS.
 export function limitOutlook(readings: readonly LimitReading[], now: number): Outlook | undefined {
-  const running = LIMIT_KINDS.flatMap(known => readings.filter(reading => reading.kind === known.kind).flatMap(reading => pacedLimit(known, reading, now) ?? []))
-  return outlookOf(running, now)
+  return outlookOf(reportedLimits(readings, now), now)
 }
 
 // When a limit resets, as the weekday's first two letters and the clock time: "SA 21:20".
@@ -445,8 +497,8 @@ export function resetLabel(resetsAt: string | undefined, now: number): string {
 
 // --- The hooks ---
 
-// Runs at each session start, called by register.tsx: reads the model and the last request,
-// and starts the timer that redraws the cache countdown.
+// Runs at each session start: reads the model and the last request, and starts the timer that
+// redraws the cache countdown.
 export async function startModelStatus($: EngineInterface) {
   await refreshModel($)
   await readLastRequest($).catch(() => undefined)
@@ -473,7 +525,6 @@ function registerStatusEvents(on: On) {
     await refreshModel($)
     return next(e)
   }).catch(($, e, next) => reportFailure($, e, next, 'the model row'))
-
 
   // A finished compaction of the main conversation makes the cache cold. A precompute
   // installs nothing, and a skip leaves the conversation as it was.
@@ -527,14 +578,11 @@ function registerLimitsBand(on: On) {
     if (e.props.hasSurvey) return next(e)
     const now = await $.clock.now()
     const { context, rateLimits } = await $.session.usage()
-    const limits = LIMIT_KINDS.flatMap(known => {
-      const reading = rateLimits.find(reported => reported.kind === known.kind)
-      return reading ? [{ known, reading, paced: pacedLimit(known, reading, now) }] : []
-    })
+    const limits = reportedLimits(rateLimits, now)
     if (context.tokens === undefined && limits.length === 0) return next(e)
     const ui = $.ui.resolve(e)
     const { Box, Text } = ui
-    const outlook = outlookOf(limits.flatMap(({ paced }) => paced ?? []), now)
+    const outlook = outlookOf(limits, now)
     const contextPercent = context.percent ?? 0
     const items = [
       ...limits.map(({ known, reading, paced }) => (
@@ -555,16 +603,39 @@ function registerLimitsBand(on: On) {
   }).catch(($, e, next) => reportFailure($, e, next, 'the limits band'))
 }
 
-// The row under the hint line, with the working agents as a tree, and the hiding of Claude
-// Code's own agent list.
-function registerModelRow(on: On) {
-  // Hides Claude Code's own agent list under the composer: the tree above it shows the
-  // same agents. "↓ to manage" still opens the full list.
-  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => ((await isCliSession($)) ? next({ ...e, props: { ...e.props, isHidden: true } }) : next(e))).catch(($, e, next) => reportFailure($, e, next, 'hiding the agent list'))
+// The model button, then the cache time and the Auto-rewarm switch once a request is known.
+// A press on the model button brings the main conversation back.
+function modelRowStart($: EngineInterface, { Box, Button, Text }: Ui, text: string, cache: string | undefined, mode: RewarmMode) {
+  return (
+    <Box>
+      <Button key="main" label={text || SESSION_LABEL} plain dimColor onPress={() => $.ui.view({})} />
+      {cache && <Text dimColor>{' · Cache '}</Text>}
+      {cache && <Text color={cache === COLD ? AMBER : GREEN}>{cache}</Text>}
+      {cache && <Text dimColor>{' · '}</Text>}
+      {cache && (
+        <Button
+          key="rewarm"
+          label={`Auto-rewarm ${mode.toUpperCase()}`}
+          plain
+          dimColor={mode === 'off'}
+          onPress={() => update($, rewarmMode, now => NEXT_REWARM_MODE[now])}
+        />
+      )}
+    </Box>
+  )
+}
 
-  // Puts the text on a second row under the hint line, with the cache time and the
-  // auto-rewarm switch after it, and on Windows the notification bell (windows-notify.ts) at
-  // its right end.
+// The row under the hint line, with the working agents as a tree under it, and the hiding of
+// Claude Code's own agent list.
+function registerModelRow(on: On) {
+  // The tree shows the same agents as Claude Code's own agent list, so that list is hidden.
+  // "↓ to manage" still opens the full list.
+  on('ui.render', { component: 'AgentRow' }, async ($, e, next) => {
+    if (!(await isCliSession($))) return next(e)
+    return next({ ...e, props: { ...e.props, isHidden: true } })
+  }).catch(($, e, next) => reportFailure($, e, next, 'hiding the agent list'))
+
+  // The notification bell (windows-notify.ts) sits at the right end of the row, on Windows only.
   on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
     await read($, statusTick)
@@ -573,57 +644,24 @@ function registerModelRow(on: On) {
     const mode = await read($, rewarmMode)
     const hasBell = await isWindows($)
     const isNotifyOn = await readNotificationsOn($)
-    const agents = await $.agent.list().catch(() => [])
-    const tree = agentTree({ branch: '', text, details: '' }, agents).slice(1)
+    const tree = await readAgentLines($)
     if (tree.length > 0) watchAgents($)
     else stopWatching()
     if (!text && !cache && tree.length === 0) return next(e)
     const view = treeWindow(tree.length, treeOffset)
     treeOffset = view.start
-    const moveTree = (by: number) => {
-      treeOffset = view.start + by
-      return redraw($)
-    }
-    const { Box, Button, Text } = $.ui.resolve(e)
-    // A press on a row puts that agent's transcript in the main view; a press on the
-    // model row brings the main conversation back. An empty last row leaves some space
-    // under the block.
+    const ui = $.ui.resolve(e)
+    const { Box, Button, Text } = ui
+    // The last, empty row leaves some space under the block.
     return (
       <Box flexDirection="column">
         {await next(e)}
         <Box justifyContent="space-between" width="100%">
-          <Box>
-            <Button key="main" label={text || SESSION_LABEL} plain dimColor onPress={() => $.ui.view({})} />
-            {cache && <Text dimColor>{' · Cache '}</Text>}
-            {cache && <Text color={cache === COLD ? AMBER : GREEN}>{cache}</Text>}
-            {cache && <Text dimColor>{' · '}</Text>}
-            {cache && (
-              <Button
-                key="rewarm"
-                label={`Auto-rewarm ${mode.toUpperCase()}`}
-                plain
-                dimColor={mode === 'off'}
-                onPress={() => update($, rewarmMode, now => NEXT_REWARM_MODE[now])}
-              />
-            )}
-          </Box>
+          {modelRowStart($, ui, text, cache, mode)}
           {hasBell && <Button key="bell" label={isNotifyOn ? '🕭 ON' : '🕭 OFF'} plain dimColor={!isNotifyOn} onPress={() => toggleNotifications($)} />}
         </Box>
-        {tree.slice(view.start, view.end).map(line => (
-          <Box key={line.agentId}>
-            <Text>{line.branch}</Text>
-            <Button key={`agent-${line.agentId}`} label={line.text} plain onPress={() => $.ui.view({ agentId: line.agentId })} />
-            <Text dimColor>{line.details && ` · ${line.details}`}</Text>
-          </Box>
-        ))}
-        {(view.above > 0 || view.below > 0) && (
-          <Box key="tree-pages">
-            <Text>{'   '}</Text>
-            {view.above > 0 && <Button key="tree-up" label={`▲ ${view.above} more`} plain dimColor onPress={() => moveTree(-WINDOW_ROWS)} />}
-            {view.above > 0 && view.below > 0 && <Text>{'   '}</Text>}
-            {view.below > 0 && <Button key="tree-down" label={`▼ ${view.below} more`} plain dimColor onPress={() => moveTree(WINDOW_ROWS)} />}
-          </Box>
-        )}
+        {agentRows($, ui, tree.slice(view.start, view.end))}
+        {treePager($, ui, view)}
         <Text>{' '}</Text>
       </Box>
     )
