@@ -2,7 +2,7 @@
 
 # better-claude-terminal
 
-**Make Claude terminal keep only what you need**
+**The same Claude terminal, but cleaner and more capable**
 
 Reduces the tool call/output verbose. Improves padding. Improves contrast between messages and tools. Highlights skill calls. Highlights agent call. Adds usage tracker. Adds context tracker. Adds interactive agent tree. Adds Windows notifications. Adds cache keep-alive
 
