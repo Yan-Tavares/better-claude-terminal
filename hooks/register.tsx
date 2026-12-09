@@ -18,7 +18,8 @@ import { reportFailure } from './report-failure'
 // - model-status.tsx shows the model, effort, cache time and working agents under the
 //   composer, and the plan limits and context meter above it;
 // - composer-keys.tsx gives the composer Windows-style keys;
-// - setup-keys.ts adds the key settings Ctrl+X needs, through /bct-setup-keys;
+// - setup-keys.ts adds and removes the optional key settings Ctrl+X needs, through
+//   /bct-setup-keys and /bct-remove-keys;
 // - windows-notify.ts shows a Windows notification through windows-notify.ps1 when Claude
 //   finishes or needs you, and holds the bell that turns them off for a session.
 export const register: Register = (on, options) => {

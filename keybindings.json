@@ -5,7 +5,9 @@
     {
       "context": "Global",
       "bindings": {
-        "ctrl+x": "app:cycleDiffBase"
+        "ctrl+x": "app:cycleDiffBase",
+        "ctrl+x ctrl+p": null,
+        "ctrl+x p": null
       }
     },
     {

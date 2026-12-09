@@ -1,15 +1,16 @@
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, On, Register } from 'claude-code'
 import { isCliSession } from './cli-only'
 import { failureText } from './report-failure'
 
-// The key setup part of better-claude-terminal. Ctrl+X needs lines in the person's
-// ~/.claude/keybindings.json, which a mod cannot change by itself. /bct-setup-keys adds the
-// lines of the mod's own keybindings.json to that file and keeps the person's other lines. It
-// also turns back on a key the mod relies on when the file switches it off (KEPT_ON), and
-// saves the old file as keybindings.json.bak. Each session start shows a short reminder while
-// a line is missing or such a key is off. Claude Code reads the file only when it starts.
+// The key setup part of better-claude-terminal. Ctrl+X is optional. It needs lines in the
+// person's ~/.claude/keybindings.json, which a mod cannot change by itself. /bct-setup-keys adds
+// the lines of the mod's own keybindings.json to that file and keeps the person's other lines.
+// It also turns back on a key the mod relies on when the file switches it off (KEPT_ON).
+// /bct-remove-keys takes the mod's lines out again. Both save the old file as
+// keybindings.json.bak. Claude Code reads the file only when it starts.
 
 const SETUP_COMMAND = 'bct-setup-keys'
+const REMOVE_COMMAND = 'bct-remove-keys'
 
 const KEYBINDINGS_SCHEMA = 'https://www.schemastore.org/claude-code-keybindings.json'
 
@@ -64,6 +65,24 @@ export function mergeKeys(personFile: KeyFile | undefined, required: Block[], ke
   return { file: { ...file, bindings: blocks }, replaced }
 }
 
+// The person's file without the lines that equal the mod's. A chord the person bound to another
+// action stays. A context that this leaves with no lines goes.
+export function removeKeys(personFile: KeyFile | undefined, required: Block[]): { file: KeyFile; removed: string[] } {
+  const removed: string[] = []
+  const blocks = (personFile?.bindings ?? []).flatMap(block => {
+    const own = { ...block.bindings }
+    const modLines = required.find(modBlock => modBlock.context === block.context)?.bindings ?? {}
+    for (const [chord, action] of Object.entries(modLines)) {
+      if (own[chord] !== action) continue
+      delete own[chord]
+      removed.push(`${block.context} ${chord}`)
+    }
+    const emptied = Object.keys(own).length === 0 && Object.keys(block.bindings).length > 0
+    return emptied ? [] : [{ ...block, bindings: own }]
+  })
+  return { file: { ...personFile, bindings: blocks }, removed }
+}
+
 // CLAUDE_CONFIG_DIR is the settings folder itself; the home folder holds it as .claude.
 async function keyFilePath($: EngineInterface): Promise<string | undefined> {
   const claudeConfigDir = await $.env.get('CLAUDE_CONFIG_DIR')
@@ -84,20 +103,31 @@ async function readKeyState($: EngineInterface): Promise<KeyState | undefined> {
   return { path, personFile, required, missing: missingKeys(personFile, required), switchedOff: switchedOffKeys(personFile) }
 }
 
-async function setUpKeys($: EngineInterface): Promise<string> {
-  let state: KeyState | undefined
+// The key state, or the answer for the person when the files cannot be read.
+async function keyStateFor($: EngineInterface, command: string): Promise<KeyState | string> {
   try {
-    state = await readKeyState($)
+    return (await readKeyState($)) ?? 'The mod could not find your Claude Code settings folder.'
   } catch {
-    return `Your keybindings.json is not valid JSON, so the mod did not change it. Fix the file, then run /${SETUP_COMMAND} again.`
+    return `Your keybindings.json is not valid JSON, so the mod did not change it. Fix the file, then run /${command} again.`
   }
-  if (!state) return 'The mod could not find your Claude Code settings folder.'
-  if (state.missing.length === 0 && state.switchedOff.length === 0) return 'The keys are already set up.'
-  const { file, replaced } = mergeKeys(state.personFile, state.required)
+}
+
+// Saves the person's old file, when there is one, as keybindings.json.bak, then writes the new one.
+async function writeKeyFile($: EngineInterface, state: KeyState, file: KeyFile) {
   if (state.personFile) await $.fs.write(`${state.path}.bak`, await $.fs.read(state.path))
   await $.fs.write(state.path, JSON.stringify(file, null, 2) + '\n')
+}
+
+const keySettings = (count: number) => `${count} key setting${count === 1 ? '' : 's'}`
+
+async function setUpKeys($: EngineInterface): Promise<string> {
+  const state = await keyStateFor($, SETUP_COMMAND)
+  if (typeof state === 'string') return state
+  if (state.missing.length === 0 && state.switchedOff.length === 0) return 'The keys are already set up.'
+  const { file, replaced } = mergeKeys(state.personFile, state.required)
+  await writeKeyFile($, state, file)
   const lines: string[] = []
-  if (state.missing.length > 0) lines.push(`Added ${state.missing.length} key settings to ${state.path}.`)
+  if (state.missing.length > 0) lines.push(`Added ${keySettings(state.missing.length)} to ${state.path}.`)
   if (state.switchedOff.length > 0) lines.push(`Turned these keys back on in ${state.path}, as the mod relies on them: ${state.switchedOff.join(', ')}.`)
   if (state.personFile) lines.push('The old file is saved next to it as keybindings.json.bak.')
   if (replaced.length > 0) lines.push(`These keys had another action and now serve the mod: ${replaced.join(', ')}.`)
@@ -105,15 +135,36 @@ async function setUpKeys($: EngineInterface): Promise<string> {
   return lines.join(' ')
 }
 
+async function removeModKeys($: EngineInterface): Promise<string> {
+  const state = await keyStateFor($, REMOVE_COMMAND)
+  if (typeof state === 'string') return state
+  const { file, removed } = removeKeys(state.personFile, state.required)
+  if (removed.length === 0) return "Your keybindings.json holds none of the mod's key settings."
+  await writeKeyFile($, state, file)
+  return (
+    `Removed ${keySettings(removed.length)} from ${state.path}. The old file is saved next to it as keybindings.json.bak. ` +
+    "Restart Claude Code to get its own Ctrl+X shortcuts back."
+  )
+}
+
 // Called at each session start by register.tsx.
 export async function startSetupKeys($: EngineInterface) {
-  await $.command.register({ name: SETUP_COMMAND, description: 'Set up the Ctrl+X key settings of better-claude-terminal' })
-  const state = await readKeyState($).catch(() => undefined)
-  if (state && (state.missing.length > 0 || state.switchedOff.length > 0)) $.ui.toast(`better-claude-terminal: run /${SETUP_COMMAND}, then restart Claude Code, to set up its keys.`)
+  await $.command.register({ name: SETUP_COMMAND, description: "Turn on Ctrl+X of better-claude-terminal; switches off Claude Code's own Ctrl+X shortcuts" })
+  await $.command.register({ name: REMOVE_COMMAND, description: "Turn off Ctrl+X of better-claude-terminal; gives Claude Code its own Ctrl+X shortcuts back" })
+}
+
+async function runKeyCommand($: EngineInterface, command: string): Promise<string> {
+  return command === REMOVE_COMMAND ? removeModKeys($) : setUpKeys($)
+}
+
+// Answers a command of this part in the terminal; other surfaces get the engine's own answer.
+function onKeyCommand(on: On, command: string) {
+  on('command.run', { command }, async ($, e, next) => ((await isCliSession($)) ? { text: await runKeyCommand($, command) } : next(e))).catch(
+    ($, e, next) => ({ text: `/${command} failed (${failureText(next.error)}). Your keybindings.json may be unchanged.` }),
+  )
 }
 
 export const register: Register = on => {
-  on('command.run', { command: SETUP_COMMAND }, async ($, e, next) => ((await isCliSession($)) ? { text: await setUpKeys($) } : next(e))).catch(
-    ($, e, next) => ({ text: `/${SETUP_COMMAND} failed (${failureText(next.error)}). Your keybindings.json may be unchanged.` }),
-  )
+  onKeyCommand(on, SETUP_COMMAND)
+  onKeyCommand(on, REMOVE_COMMAND)
 }

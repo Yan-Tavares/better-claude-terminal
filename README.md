@@ -56,7 +56,7 @@ However Claude launched their **Experimental Code Mode** and it was said that it
    claude plugin install better-claude-terminal@better-claude-terminal
    ```
 
-2. For Ctrl+X, run `/bct-setup-keys` in Claude Code. It adds the mod's key settings to `~/.claude/keybindings.json`, turns Ctrl+V back on where that file switches it off, keeps your other settings, and saves the old file as `keybindings.json.bak`. Until you run it, each session start shows a short reminder.
+2. Optional: to cut with Ctrl+X, run `/bct-setup-keys` in Claude Code. This switches off Claude Code's own shortcuts that start with Ctrl+X (see [Ctrl+X](#ctrlx)). It adds the mod's key settings to `~/.claude/keybindings.json`, turns Ctrl+V back on where that file switches it off, keeps your other settings, and saves the old file as `keybindings.json.bak`.
 
 3. Restart Claude Code.
 
@@ -156,7 +156,7 @@ On track with 5H and W limits.
 | Ctrl+A | Selects the whole message, without copying |
 | Backspace or Delete, right after Ctrl+A | Deletes the whole message |
 | Ctrl+U | Cuts the whole message |
-| Ctrl+X | Cuts the part of the message you selected with the mouse (fullscreen view), or else the whole message (needs `/bct-setup-keys`) |
+| Ctrl+X | Cuts the part of the message you selected with the mouse (fullscreen view), or else the whole message (optional, needs `/bct-setup-keys`) |
 | Ctrl+V with only a picture on the clipboard (Windows only) | The terminal pastes nothing. The mod shows a toast that says to press Alt+V, Claude Code's own picture paste. |
 
 In an empty composer, Ctrl+A and Ctrl+U keep their normal action.
@@ -174,7 +174,9 @@ A selected text that is in the message more than once is not cut, and a toast as
 | Raise or lower the effort | Shift+Up / Shift+Down |
 | Move a running task to the background | Ctrl+B |
 
-These have no key any more: stop all agents, queue a message, show, hide or focus the band above the prompt, switch the diff base, and grow, shrink or close a side pane. In the diff panel, Ctrl+X switches the diff base.
+These have no key any more: stop all agents, queue a message, show, hide or focus the band above the prompt, switch the diff base, grow, shrink or close a side pane, and the shortcuts Ctrl+X P and Ctrl+X Ctrl+P that Claude Code 2.1.340 added. In the diff panel, Ctrl+X switches the diff base.
+
+`/bct-remove-keys` takes the mod's key settings out of `~/.claude/keybindings.json` and gives these shortcuts back. It saves the old file as `keybindings.json.bak`. Restart Claude Code after `/bct-setup-keys` or `/bct-remove-keys`.
 
 ### Windows notifications
 
@@ -195,16 +197,18 @@ claude plugin marketplace update better-claude-terminal
 claude plugin update better-claude-terminal@better-claude-terminal
 ```
 
-Then run `/reload-plugins` in Claude Code, or restart it. When a session start reminds you to run `/bct-setup-keys`, run it and restart Claude Code.
+Then run `/reload-plugins` in Claude Code, or restart it. If you use Ctrl+X, run `/bct-setup-keys` again. When it adds key settings, restart Claude Code.
 
 ## Remove
+
+If you use Ctrl+X, first run `/bct-remove-keys` in Claude Code. Then:
 
 ```
 claude plugin uninstall better-claude-terminal@better-claude-terminal
 claude plugin marketplace remove better-claude-terminal
 ```
 
-Then remove the mod's entries (those in its `keybindings.json`) from `~/.claude/keybindings.json`, or put back `keybindings.json.bak`, and restart Claude Code.
+Then restart Claude Code.
 
 ## Development
 
@@ -237,7 +241,7 @@ claude plugin test .
 | `hooks/model-status.tsx` | Model status |
 | `hooks/composer-keys.tsx` | Composer keys |
 | `hooks/compact-results.tsx` | Compact tool results |
-| `hooks/setup-keys.ts` | `/bct-setup-keys`, which adds the key settings to `~/.claude/keybindings.json` |
+| `hooks/setup-keys.ts` | `/bct-setup-keys` and `/bct-remove-keys`, which add and remove the key settings in `~/.claude/keybindings.json` |
 | `hooks/windows-notify.ts` | Windows notifications: runs `hooks/windows-notify.ps1` when Claude finishes or needs you, and holds the bell that turns them off for a session |
 | `hooks/windows-notify.ps1` | Shows one Windows notification, with the chat's name, the project folder and the start of the message |
 | `hooks/windows.ts` | The check that keeps the notifications and the Alt+V toast to Windows |

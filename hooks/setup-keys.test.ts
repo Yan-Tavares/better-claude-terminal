@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import { mergeKeys, missingKeys, switchedOffKeys } from './setup-keys'
+import { mergeKeys, missingKeys, removeKeys, switchedOffKeys } from './setup-keys'
 
 type Block = { context: string; bindings: Record<string, string | null> }
 const MOD: { bindings: Block[] } = { bindings: [{ context: 'Global', bindings: { 'ctrl+x': 'app:cycleDiffBase' } }, { context: 'Chat', bindings: { 'ctrl+x tab': null } }] }
@@ -32,6 +32,18 @@ test('the merge takes out a line that switches Ctrl+V off and keeps a Ctrl+V the
   expect(switchedOffKeys(undefined)).toEqual([])
 })
 
+test('the removal takes out only the lines that equal the mod\'s, and a merge then a removal gives the file back', () => {
+  const person: { $schema: string; bindings: Block[] } = { $schema: 's', bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:killAgents' } }] }
+  const merged = mergeKeys(person, MOD.bindings).file
+  const { file, removed } = removeKeys(merged, MOD.bindings)
+  expect(removed).toEqual(['Chat ctrl+x tab', 'Global ctrl+x'])
+  expect(file).toEqual(person)
+
+  const own: { bindings: Block[] } = { bindings: [{ context: 'Chat', bindings: { 'ctrl+x tab': 'chat:other' } }, { context: 'Global', bindings: {} }] }
+  expect(removeKeys(own, MOD.bindings)).toEqual({ file: own, removed: [] })
+  expect(removeKeys(undefined, MOD.bindings).removed).toEqual([])
+})
+
 const SCHEMA = 'https://www.schemastore.org/claude-code-keybindings.json'
 const HOME = 'C:/Users/me'
 const PERSON_PATH = `${HOME}/.claude/keybindings.json`
@@ -54,6 +66,7 @@ function disk(on: any, person?: string, personPath = PERSON_PATH) {
 }
 
 const runSetup = ($: any): Promise<any> => $.command.run({ command: 'bct-setup-keys', args: '' })
+const runRemove = ($: any): Promise<any> => $.command.run({ command: 'bct-remove-keys', args: '' })
 const fileText = (file: object) => JSON.stringify(file, null, 2) + '\n'
 
 test('/bct-setup-keys creates the file when the person has none', async ($, on) => {
@@ -125,6 +138,40 @@ test('/bct-setup-keys answers with the reason when it fails', async ($, on) => {
   expect((await runSetup($)).text).toMatch(/^\/bct-setup-keys failed \(.+\)\. Your keybindings\.json may be unchanged\.$/)
 })
 
+test('/bct-remove-keys takes out the mod\'s lines, keeps the person\'s own and saves the old file as .bak', async ($, on) => {
+  mock.env(on, ENV)
+  const person = fileText({
+    $schema: 's',
+    bindings: [
+      { context: 'Global', bindings: { 'ctrl+x': 'app:cycleDiffBase' } },
+      { context: 'Chat', bindings: { 'ctrl+k': 'chat:killAgents', 'ctrl+x tab': 'chat:other' } },
+    ],
+  })
+  const written = disk(on, person)
+  expect((await runRemove($)).text).toBe(
+    `Removed 1 key setting from ${PERSON_PATH}. The old file is saved next to it as keybindings.json.bak. Restart Claude Code to get its own Ctrl+X shortcuts back.`,
+  )
+  expect(written).toEqual({
+    [`${PERSON_PATH}.bak`]: person,
+    [PERSON_PATH]: fileText({ $schema: 's', bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:killAgents', 'ctrl+x tab': 'chat:other' } }] }),
+  })
+})
+
+// No write when there is nothing to take out.
+const NOTHING_TO_REMOVE: [string, string | undefined, string][] = [
+  ['there is no file', undefined, "Your keybindings.json holds none of the mod's key settings."],
+  ['the file holds none of the lines', fileText({ bindings: [{ context: 'Chat', bindings: { 'ctrl+k': 'chat:killAgents' } }] }), "Your keybindings.json holds none of the mod's key settings."],
+  ['the file is not valid JSON', '{ nope', 'Your keybindings.json is not valid JSON, so the mod did not change it. Fix the file, then run /bct-remove-keys again.'],
+]
+for (const [name, person, answer] of NOTHING_TO_REMOVE) {
+  test(`/bct-remove-keys writes nothing when ${name}`, async ($, on) => {
+    mock.env(on, ENV)
+    const written = disk(on, person)
+    expect((await runRemove($)).text).toBe(answer)
+    expect(written).toEqual({})
+  })
+}
+
 // Where the file lives, by what the environment holds.
 const PLACES: [string, Record<string, string>, string][] = [
   ['CLAUDE_CONFIG_DIR holds the file itself', { CLAUDE_CONFIG_DIR: 'D:/cfg', USERPROFILE: HOME }, 'D:/cfg/keybindings.json'],
@@ -162,32 +209,10 @@ async function startSession($: any, on: any) {
   return { toasts, commands }
 }
 
-const REMINDER_TOAST = 'better-claude-terminal: run /bct-setup-keys, then restart Claude Code, to set up its keys.'
-
-// A reminder while a line is missing, and while Ctrl+V is switched off.
-const REMINDED_STARTS: [string, string | undefined][] = [
-  ['keys are missing', undefined],
-  ['Ctrl+V is switched off', fileText(WITH_CTRL_V_OFF)],
-]
-for (const [name, person] of REMINDED_STARTS) {
-  test(`a session start registers the command and reminds the person while ${name}`, async ($, on) => {
-    mock.env(on, ENV)
-    disk(on, person)
-    const { toasts, commands } = await startSession($, on)
-    expect(commands).toEqual(['bct-setup-keys'])
-    expect(toasts).toEqual([REMINDER_TOAST])
-  })
-}
-
-// No reminder when the keys are set. A file that is not valid JSON gets none either: /bct-setup-keys explains that one.
-const QUIET_STARTS: [string, string][] = [
-  ['the keys are set', fileText(MOD)],
-  ['the file is not valid JSON', '{ nope'],
-]
-for (const [name, person] of QUIET_STARTS) {
-  test(`a session start shows no reminder when ${name}`, async ($, on) => {
-    mock.env(on, ENV)
-    disk(on, person)
-    expect((await startSession($, on)).toasts).toEqual([])
-  })
-}
+test('a session start registers the commands and shows no toast', async ($, on) => {
+  mock.env(on, ENV)
+  disk(on)
+  const { toasts, commands } = await startSession($, on)
+  expect(commands).toEqual(['bct-setup-keys', 'bct-remove-keys'])
+  expect(toasts).toEqual([])
+})
