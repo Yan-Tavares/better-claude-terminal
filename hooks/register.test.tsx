@@ -66,6 +66,7 @@ function engineWithTranscript(on: any, transcript: string) {
   on('fs.exists', () => ({ value: true }))
   on('fs.stat', () => ({ value: { size: text.length } }))
   on('fs.read', () => ({ value: text }))
+  on('clock.sleep', () => ({ value: undefined }) as any)
   on('session.start', () => ({ cwd: '/' }) as any)
   on('command.run', () => ({ text: '' }))
   return (row: object) => { text = `${text}\n${JSON.stringify(row)}` }

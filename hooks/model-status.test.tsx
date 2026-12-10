@@ -366,7 +366,7 @@ test('only the last 2 MiB of a long transcript is read', async ($, on) => {
 })
 
 test('the row shows the cache time in green, COLD in amber, and an Auto-rewarm switch that turns once, on, off', async ($, on) => {
-  const { addRows } = sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
+  const { addRows, clock } = sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
   await $.session.start(START as any)
   const ui = await $.ui.mount(MODEL_ROW as any)
   const colorOf = async (text: string) => ((await ui.find({ type: 'Text', text } as any)) as any)?.props.color
@@ -379,17 +379,20 @@ test('the row shows the cache time in green, COLD in amber, and an Auto-rewarm s
     await ui.press({ key: 'rewarm' })
     expect(await switchLabel(label)).toBe(label === 'Auto-rewarm OFF')
   }
-  addRows(COMPACTION)
   await $.command.run({ command: 'compact', args: '' } as any)
+  expect(await colorOf('54m left')).toBe(GREEN)
+  addRows(COMPACTION)
+  await clock.advance(1000)
   expect(await colorOf('COLD')).toBe(AMBER)
   await ui.unmount()
 })
 
 test('a /compact that writes no compaction to the transcript leaves the cache time', async ($, on) => {
-  sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
+  const { clock } = sessionWithTranscript(on, jsonl(request(5.5, HOUR_CACHE)))
   await $.session.start(START as any)
   const ui = await $.ui.mount(MODEL_ROW as any)
   await $.command.run({ command: 'compact', args: '' } as any)
+  await clock.advance(10_000)
   expect(await cacheShown(ui)).toBe('54m left')
   await ui.unmount()
 })

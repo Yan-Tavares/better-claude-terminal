@@ -330,17 +330,45 @@ function recordRequest(row: any): boolean {
   return cacheLifetime !== undefined
 }
 
+// Whether a compaction of the main conversation comes after its last request, in transcript
+// lines that are newest first.
+function endsWithCompaction(lines: string[]): boolean {
+  for (const line of lines) {
+    const isBoundary = line.includes(COMPACT_BOUNDARY_TEXT)
+    if (!isBoundary && !mayBeRequest(line)) continue
+    const row = parseRow(line)
+    if (!row || row.isSidechain) continue
+    if (isBoundary && isCompaction(row)) return true
+    if (row.message?.usage) return false
+  }
+  return false
+}
+
 // Reads the end of the transcript for the main conversation's last request and its last cache
 // write: so the row is right after a restart or a reload, before the next request. A compaction
 // after the last request means the cache is cold.
 async function readLastRequest($: EngineInterface) {
-  for (const line of await readTranscriptTail($)) {
-    const isBoundary = lastRequestAt === undefined && line.includes(COMPACT_BOUNDARY_TEXT)
-    if (!isBoundary && !mayBeRequest(line)) continue
+  const lines = await readTranscriptTail($)
+  if (endsWithCompaction(lines)) return markCacheCold()
+  for (const line of lines) {
+    if (!mayBeRequest(line)) continue
     const row = parseRow(line)
-    if (!row) continue
-    if (isBoundary && isCompaction(row)) return markCacheCold()
-    if (recordRequest(row)) break
+    if (row && recordRequest(row)) break
+  }
+}
+
+// /compact answers before its compaction row reaches the transcript. So the transcript is read
+// once a second, for up to 10 seconds, until the row is there. A compaction at the threshold
+// needs no check: a request follows it at once and writes the cache again.
+const COMPACT_CHECK_MS = 1000
+const COMPACT_CHECKS = 10
+
+async function markColdAfterCompact($: EngineInterface) {
+  for (let check = 0; check < COMPACT_CHECKS; check++) {
+    await $.clock.sleep(COMPACT_CHECK_MS)
+    if (!endsWithCompaction(await readTranscriptTail($))) continue
+    markCacheCold()
+    return redraw($)
   }
 }
 
@@ -509,8 +537,8 @@ export async function startModelStatus($: EngineInterface) {
   })
 }
 
-// What changes the model row and the band: a /model, the start of a turn, a new agent, an
-// /effort and each request.
+// What changes the model row and the band: a /model, the start of a turn, a /compact, a new
+// agent, an /effort and each request.
 function registerStatusEvents(on: On) {
   on('command.run', { command: 'model' }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
@@ -526,13 +554,12 @@ function registerStatusEvents(on: On) {
     return next(e)
   }).catch(($, e, next) => reportFailure($, e, next, 'the model row'))
 
-  // After /compact, the transcript tells whether the compaction ran: then the cache is cold.
+  // A /compact makes the cache cold. The organization guard skips a session.append hook, so the
+  // hook watches the transcript for the compaction row.
   on('command.run', { command: 'compact' }, async ($, e, next) => {
     if (!(await isCliSession($))) return next(e)
     const result = await next(e)
-    lastRequestAt = undefined
-    await readLastRequest($)
-    await redraw($)
+    void markColdAfterCompact($).catch(() => undefined)
     return result
   }).catch(($, e, next) => reportFailure($, e, next, 'the cache time'))
 
