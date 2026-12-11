@@ -51,13 +51,17 @@ const ENV = { USERPROFILE: HOME }
 // The engine may answer a path with backslashes and a drive letter. Paths are compared as forward-slash tails.
 const slashed = (path: string) => path.replaceAll('\\', '/')
 
-// Stands for the disk: the mod's keybindings.json and the person's file, when there is one. Returns every write.
-function disk(on: any, person?: string, personPath = PERSON_PATH) {
+const REFUSAL = 'a Claude Code settings file is not for plugins outside policy to write'
+
+// Stands for the disk: the mod's keybindings.json and the person's file, when there is one. Returns
+// every write. With `refuse`, a write to the person's file fails as an organization's policy makes it.
+function disk(on: any, person?: string, personPath = PERSON_PATH, refuse = false) {
   const written: Record<string, string> = {}
   const isPerson = (path: string) => slashed(path).endsWith(personPath)
   on('fs.exists', (_: unknown, e: any) => ({ value: person !== undefined && isPerson(e.path) }))
   on('fs.read', (_: unknown, e: any) => ({ value: isPerson(e.path) ? person : JSON.stringify(MOD) }))
   on('fs.write', (_: unknown, e: any) => {
+    if (refuse && isPerson(e.path)) return { deny: `${REFUSAL}; read settings with $.settings.read` }
     written[slashed(e.path)] = e.text
     return { value: undefined }
   })
@@ -129,12 +133,44 @@ test('/bct-setup-keys says so when no settings folder is known', async ($, on) =
   expect(written).toEqual({})
 })
 
-test('/bct-setup-keys answers with the reason when it fails', async ($, on) => {
+const REFUSED = `The mod could not write ${PERSON_PATH} (${REFUSAL}). Change the file by hand, then restart Claude Code.`
+const VALID_JSON = 'Keep the file valid JSON: a comma between two lines or two blocks, and none after the last one.'
+
+test('/bct-setup-keys shows the lines to change by hand when the write is refused', async ($, on) => {
   mock.env(on, ENV)
-  on('fs.exists', () => ({ value: false }))
-  on('fs.read', () => ({ value: JSON.stringify(MOD) }))
-  // Nothing answers fs.write, so writing the file fails.
-  expect((await runSetup($)).text).toMatch(/^\/bct-setup-keys failed \(.+\)\. Your keybindings\.json may be unchanged\.$/)
+  const written = disk(on, fileText({ bindings: [{ context: 'Chat', bindings: { 'ctrl+v': null, 'ctrl+x tab': 'chat:other' } }] }), PERSON_PATH, true)
+  expect((await runSetup($)).text).toBe(
+    [
+      REFUSED,
+      'Add this block to the "bindings" list:\n{\n  "context": "Global",\n  "bindings": {\n    "ctrl+x": "app:cycleDiffBase"\n  }\n}',
+      'In the "Chat" block, add this line to "bindings":\n  "ctrl+x tab": null',
+      'In the "Chat" block, remove this line from "bindings":\n  "ctrl+v": null',
+      `${VALID_JSON} Where a line with the same key is there already, change that line.`,
+    ].join('\n\n'),
+  )
+  expect(written[PERSON_PATH]).toBeUndefined()
+})
+
+test('/bct-setup-keys names the mod\'s file to copy when the person has none and the write is refused', async ($, on) => {
+  mock.env(on, ENV)
+  disk(on, undefined, PERSON_PATH, true)
+  const [reason, step, ...rest] = (await runSetup($)).text.split('\n\n')
+  expect(reason).toBe(REFUSED)
+  expect(step).toMatch(new RegExp(`^Copy .+/keybindings\\.json to ${PERSON_PATH}\\.$`))
+  expect(rest).toEqual([])
+})
+
+test('/bct-remove-keys shows the lines to remove by hand when the write is refused', async ($, on) => {
+  mock.env(on, ENV)
+  disk(on, fileText({ bindings: [...MOD.bindings, { context: 'Task', bindings: { 'ctrl+b': null } }] }), PERSON_PATH, true)
+  expect((await runRemove($)).text).toBe(
+    [
+      REFUSED,
+      'In the "Global" block, remove this line from "bindings":\n  "ctrl+x": "app:cycleDiffBase"',
+      'In the "Chat" block, remove this line from "bindings":\n  "ctrl+x tab": null',
+      VALID_JSON,
+    ].join('\n\n'),
+  )
 })
 
 test('/bct-remove-keys takes out the mod\'s lines, keeps the person\'s own and saves the old file as .bak', async ($, on) => {

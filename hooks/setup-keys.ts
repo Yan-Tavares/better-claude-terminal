@@ -4,7 +4,8 @@ import { failureText } from './report-failure'
 
 // The commands /bct-setup-keys and /bct-remove-keys. A mod cannot change the person's
 // ~/.claude/keybindings.json by itself, so these commands merge the mod's own keybindings.json
-// into it and take it out again. Both save the old file as keybindings.json.bak.
+// into it and take it out again. Both save the old file as keybindings.json.bak. An organization's
+// policy can refuse the write: then they answer with the lines to change by hand.
 
 const SETUP_COMMAND = 'bct-setup-keys'
 const REMOVE_COMMAND = 'bct-remove-keys'
@@ -14,6 +15,7 @@ const KEYBINDINGS_SCHEMA = 'https://www.schemastore.org/claude-code-keybindings.
 type Block = { context: string; bindings: Record<string, string | null> }
 type KeyFile = { bindings?: Block[]; [field: string]: unknown }
 type Key = { context: string; chord: string }
+type Line = Key & { action: string | null }
 
 // Keys that must keep Claude Code's own action. A `null` line switches a key off. With Ctrl+V
 // off, nothing pastes in a terminal that passes Ctrl+V on as a key, such as the VS Code terminal.
@@ -26,17 +28,28 @@ function ownBindings(personFile: KeyFile | undefined, context: string): Record<s
   return personFile?.bindings?.find(block => block.context === context)?.bindings ?? {}
 }
 
-// The needed lines the person's file lacks or binds to another action.
-export function missingKeys(personFile: KeyFile | undefined, required: Block[]): string[] {
+// The mod's lines for which `matches` holds, given the person's action for the same key.
+function modLines(personFile: KeyFile | undefined, required: Block[], matches: (own: string | null | undefined, action: string | null) => boolean): Line[] {
   return required.flatMap(({ context, bindings }) => {
     const own = ownBindings(personFile, context)
-    return Object.entries(bindings).filter(([chord, action]) => own[chord] !== action).map(([chord]) => keyName(context, chord))
+    return Object.entries(bindings).filter(([chord, action]) => matches(own[chord], action)).map(([chord, action]) => ({ context, chord, action }))
   })
+}
+
+const linesToSet = (personFile: KeyFile | undefined, required: Block[]) => modLines(personFile, required, (own, action) => own !== action)
+const linesHeld = (personFile: KeyFile | undefined, required: Block[]) => modLines(personFile, required, (own, action) => own === action)
+const switchedOffLines = (personFile: KeyFile | undefined): Line[] =>
+  KEPT_ON.filter(({ context, chord }) => ownBindings(personFile, context)[chord] === null).map(key => ({ ...key, action: null }))
+const keyNames = (lines: Key[]) => lines.map(({ context, chord }) => keyName(context, chord))
+
+// The needed lines the person's file lacks or binds to another action.
+export function missingKeys(personFile: KeyFile | undefined, required: Block[]): string[] {
+  return keyNames(linesToSet(personFile, required))
 }
 
 // The kept keys that the person's file switches off.
 export function switchedOffKeys(personFile: KeyFile | undefined): string[] {
-  return KEPT_ON.filter(({ context, chord }) => ownBindings(personFile, context)[chord] === null).map(({ context, chord }) => keyName(context, chord))
+  return keyNames(switchedOffLines(personFile))
 }
 
 function findOrAddBlock(blocks: Block[], context: string): Block {
@@ -125,10 +138,52 @@ async function keyStateFor($: EngineInterface, command: string): Promise<KeyStat
   }
 }
 
+// The engine's reason for a refused write, without the names of the plugin and the call before it.
+function writeFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.replace(/^[\s\S]*\$\.fs\.write: /, '').split(';')[0]?.trim() || 'an error'
+}
+
+const jsonLines = (lines: Line[]) => lines.map(({ chord, action }) => `  ${JSON.stringify(chord)}: ${JSON.stringify(action)}`).join(',\n')
+const lineWord = (lines: Line[]) => (lines.length === 1 ? 'this line' : 'these lines')
+const hasBlock = (personFile: KeyFile | undefined, context: string) => personFile?.bindings?.some(block => block.context === context) ?? false
+
+function byContext(lines: Line[]): [string, Line[]][] {
+  const groups = new Map<string, Line[]>()
+  for (const line of lines) groups.set(line.context, [...(groups.get(line.context) ?? []), line])
+  return [...groups]
+}
+
+function addStep(personFile: KeyFile | undefined, context: string, lines: Line[]): string {
+  if (hasBlock(personFile, context)) return `In the "${context}" block, add ${lineWord(lines)} to "bindings":\n${jsonLines(lines)}`
+  const block = { context, bindings: Object.fromEntries(lines.map(({ chord, action }) => [chord, action])) }
+  return `Add this block to the "bindings" list:\n${JSON.stringify(block, null, 2)}`
+}
+
+// The changes to make by hand, one step per block.
+function handSteps(personFile: KeyFile | undefined, toAdd: Line[], toRemove: Line[]): string[] {
+  const steps = byContext(toAdd).map(([context, lines]) => addStep(personFile, context, lines))
+  for (const [context, lines] of byContext(toRemove)) steps.push(`In the "${context}" block, remove ${lineWord(lines)} from "bindings":\n${jsonLines(lines)}`)
+  const hasSameKey = toAdd.some(({ context, chord }) => chord in ownBindings(personFile, context))
+  steps.push(`Keep the file valid JSON: a comma between two lines or two blocks, and none after the last one.${hasSameKey ? ' Where a line with the same key is there already, change that line.' : ''}`)
+  return steps
+}
+
 // Saves the person's old file as keybindings.json.bak, when there is one. Then writes the new file.
-async function writeKeyFile($: EngineInterface, state: KeyState, file: KeyFile) {
-  if (state.personFile) await $.fs.write(`${state.path}.bak`, await $.fs.read(state.path))
-  await $.fs.write(state.path, JSON.stringify(file, null, 2) + '\n')
+// When a write fails, answers with the steps to make the change by hand.
+async function writeKeyFile($: EngineInterface, state: KeyState, file: KeyFile, handEdit: () => string[]): Promise<string | undefined> {
+  try {
+    if (state.personFile) await $.fs.write(`${state.path}.bak`, await $.fs.read(state.path))
+    await $.fs.write(state.path, JSON.stringify(file, null, 2) + '\n')
+  } catch (error) {
+    return [`The mod could not write ${state.path} (${writeFailure(error)}). Change the file by hand, then restart Claude Code.`, ...handEdit()].join('\n\n')
+  }
+}
+
+// The steps of /bct-setup-keys by hand. With no file, the person copies the mod's own.
+function setUpSteps($: EngineInterface, state: KeyState): string[] {
+  if (!state.personFile) return [`Copy ${$.plugin.root}/keybindings.json to ${state.path}.`]
+  return handSteps(state.personFile, linesToSet(state.personFile, state.required), switchedOffLines(state.personFile))
 }
 
 const keySettings = (count: number) => `${count} key setting${count === 1 ? '' : 's'}`
@@ -138,7 +193,8 @@ async function setUpKeys($: EngineInterface): Promise<string> {
   if (typeof state === 'string') return state
   if (state.missing.length === 0 && state.switchedOff.length === 0) return 'The keys are already set up.'
   const { file, replaced } = mergeKeys(state.personFile, state.required)
-  await writeKeyFile($, state, file)
+  const failed = await writeKeyFile($, state, file, () => setUpSteps($, state))
+  if (failed) return failed
   const lines: string[] = []
   if (state.missing.length > 0) lines.push(`Added ${keySettings(state.missing.length)} to ${state.path}.`)
   if (state.switchedOff.length > 0) lines.push(`Turned these keys back on in ${state.path}, as the mod relies on them: ${state.switchedOff.join(', ')}.`)
@@ -153,7 +209,8 @@ async function removeModKeys($: EngineInterface): Promise<string> {
   if (typeof state === 'string') return state
   const { file, removed } = removeKeys(state.personFile, state.required)
   if (removed.length === 0) return "Your keybindings.json holds none of the mod's key settings."
-  await writeKeyFile($, state, file)
+  const failed = await writeKeyFile($, state, file, () => handSteps(state.personFile, [], linesHeld(state.personFile, state.required)))
+  if (failed) return failed
   return (
     `Removed ${keySettings(removed.length)} from ${state.path}. The old file is saved next to it as keybindings.json.bak. ` +
     'Restart Claude Code to get its own Ctrl+X shortcuts back.'

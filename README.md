@@ -56,7 +56,7 @@ However Claude launched their **Experimental Code Mode** and it was said that it
    claude plugin install better-claude-terminal@better-claude-terminal
    ```
 
-2. Optional: to cut with Ctrl+X, run `/bct-setup-keys` in Claude Code. This switches off Claude Code's own shortcuts that start with Ctrl+X (see [Ctrl+X](#ctrlx)). It adds the mod's key settings to `~/.claude/keybindings.json`, turns Ctrl+V back on where that file switches it off, keeps your other settings, and saves the old file as `keybindings.json.bak`.
+2. Optional: to cut with Ctrl+X, run `/bct-setup-keys` in Claude Code. This switches off Claude Code's own shortcuts that start with Ctrl+X (see [Ctrl+X](#ctrlx)). It adds the mod's key settings to `~/.claude/keybindings.json`, turns Ctrl+V back on where that file switches it off, keeps your other settings, and saves the old file as `keybindings.json.bak`. When your organization's policy keeps a mod from writing that file, the command shows the lines to change by hand.
 
 3. Restart Claude Code.
 
@@ -176,7 +176,7 @@ A selected text that is in the message more than once is not cut, and a toast as
 
 These have no key any more: stop all agents, queue a message, show, hide or focus the band above the prompt, switch the diff base, grow, shrink or close a side pane, and the shortcuts Ctrl+X P and Ctrl+X Ctrl+P that Claude Code 2.1.340 added. In the diff panel, Ctrl+X switches the diff base.
 
-`/bct-remove-keys` takes the mod's key settings out of `~/.claude/keybindings.json` and gives these shortcuts back. It saves the old file as `keybindings.json.bak`. Restart Claude Code after `/bct-setup-keys` or `/bct-remove-keys`.
+`/bct-remove-keys` takes the mod's key settings out of `~/.claude/keybindings.json` and gives these shortcuts back. It saves the old file as `keybindings.json.bak`. When the mod cannot write the file, both commands show the lines to change by hand. Restart Claude Code after `/bct-setup-keys` or `/bct-remove-keys`.
 
 ### Windows notifications
 
